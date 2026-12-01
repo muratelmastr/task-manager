@@ -1,7 +1,7 @@
 // Firebase Realtime Database REST client – no SDK.
 // With cfg.getToken (Firebase Authentication) every request carries the user's ID token.
-// Data layout:  /tasks/{key} = { id, gorev, alan, sahip, durum, oncelik?, tamamlanmaTarihi, completedAt, createdAt, updatedAt, createdBy?, no?, aciklamaVar?, ekSayisi?, yorumSayisi? }
-//               /lists/{alan|sahip|durum} = values separated by "\n"
+// Data layout:  /tasks/{key} = { id, gorev, alan, sahip, durum, oncelik?, ortam?, tamamlanmaTarihi, completedAt, createdAt, updatedAt, createdBy?, no?, aciklamaVar?, ekSayisi?, yorumSayisi? }
+//               /lists/{alan|sahip|durum|ortam} = values separated by "\n"
 //               /users/{encoded e-mail} = { ad, soyad, kullaniciAdi, email, sira } (read-only, maintained in the console)
 //               /taskNumbers/{no} = task key (create-only registry that makes task numbers unique)
 //               /details/{key} = { aciklama (sanitized HTML, images embedded as data URIs; ≤ 3,000,000), updatedAt, updatedBy }
