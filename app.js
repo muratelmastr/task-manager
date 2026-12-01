@@ -1314,9 +1314,9 @@
   const taskKey = (id) => window.TaskCloud.encodeKey(id);
   const displayName = (username) => { const u = userByName(username); return u ? fullName(u) : username; };
 
-  function openTaskDialog(task) {
+  function openTaskDialog(task, preset) {
     editingTask = task || null;
-    const draft = task || newTaskDraft();
+    const draft = task || Object.assign(newTaskDraft(), preset);
     const form = $('#task-form');
     $('#task-dialog').classList.toggle('is-simple', !richTasks);
     $('#task-dialog-title').textContent = task ? 'Görevi Düzenle' : 'Yeni Görev';
@@ -2623,9 +2623,10 @@
     };
   }
 
-  // New tasks are created in the details dialog (Alan is required there).
-  function addTask() {
-    openTaskDialog(null);
+  // New tasks are created in the details dialog (Alan is required there). preset overrides draft
+  // defaults, e.g. { durum } when created from a board column.
+  function addTask(preset) {
+    openTaskDialog(null, preset);
   }
 
   async function deleteTask(task) {
@@ -4020,20 +4021,27 @@
 
   // ---------- Event wiring ----------
 
-  // Right-click menu on list rows and board cards. The Görev text box keeps the browser's own menu
+  // Right-click menu on list rows and board cards, and on the empty area of a board column (where it
+  // offers "Yeni Görev" in that column's status). The Görev text box keeps the browser's own menu
   // (copy/paste). Opens at the pointer, or under the focused element for Shift+F10 / the menu key.
-  const taskMenu = { taskId: null, anchor: null, returnFocus: null, anchorTop: 0 };
-  const taskMenuItems = () => [...$('#task-context-menu').querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  const taskMenu = { taskId: null, status: null, anchor: null, returnFocus: null, anchorTop: 0 };
+  const taskMenuItems = () => [...$('#task-context-menu').querySelectorAll('[role="menuitem"]:not(:disabled):not([hidden])')];
 
-  function openTaskMenu(task, anchor, x, y) {
+  // target: { task } for a row/card, { status } for a board column.
+  function openTaskMenu(target, anchor, x, y) {
     closeTaskMenu();
     closeCardPicker();
     const menu = $('#task-context-menu');
-    const done = task.durum === DONE;
-    const del = $('#ctx-delete');
-    del.disabled = done;
-    del.title = done ? 'Tamamlanan görevler silinemez' : '';
-    Object.assign(taskMenu, { taskId: task.id, anchor, returnFocus: document.activeElement, anchorTop: anchor.getBoundingClientRect().top });
+    const { task = null, status = null } = target;
+    const scope = task ? 'task' : 'column';
+    menu.querySelectorAll('[data-scope]').forEach((n) => { n.hidden = n.dataset.scope !== scope; });
+    if (task) {
+      const done = task.durum === DONE;
+      const del = $('#ctx-delete');
+      del.disabled = done;
+      del.title = done ? 'Tamamlanan görevler silinemez' : '';
+    }
+    Object.assign(taskMenu, { taskId: task ? task.id : null, status, anchor, returnFocus: document.activeElement, anchorTop: anchor.getBoundingClientRect().top });
     anchor.classList.add('is-context');
     menu.hidden = false;
     // Layout size: the opening animation scales the box, so getBoundingClientRect would be too small.
@@ -4053,7 +4061,7 @@
     menu.hidden = true;
     if (taskMenu.anchor) taskMenu.anchor.classList.remove('is-context');
     const back = taskMenu.returnFocus;
-    Object.assign(taskMenu, { taskId: null, anchor: null, returnFocus: null });
+    Object.assign(taskMenu, { taskId: null, status: null, anchor: null, returnFocus: null });
     if (restoreFocus && back && back.isConnected && typeof back.focus === 'function') back.focus();
     if (cloud && cloud.renderPending) renderWhenIdle();
   }
@@ -4062,9 +4070,16 @@
     const menu = $('#task-context-menu');
     function onContextMenu(e) {
       if (e.target.closest('.gorev-input, .card-title-input')) return;
-      const anchor = e.target.closest('tr[data-id], .card[data-id]');
-      const task = anchor && data.tasks.find((t) => t.id === anchor.dataset.id);
-      if (!task) return;
+      let anchor = e.target.closest('tr[data-id], .card[data-id]');
+      let target = null;
+      if (anchor) {
+        const task = data.tasks.find((t) => t.id === anchor.dataset.id);
+        if (task) target = { task };
+      } else {
+        anchor = e.target.closest('.board-column[data-status]');
+        if (anchor) target = { status: anchor.dataset.status };
+      }
+      if (!target) return;
       e.preventDefault();
       let x = e.clientX;
       let y = e.clientY;
@@ -4073,7 +4088,7 @@
         x = r.left + 8;
         y = r.bottom + 4;
       }
-      openTaskMenu(task, anchor, x, y);
+      openTaskMenu(target, anchor, x, y);
     }
     $('#task-body').addEventListener('contextmenu', onContextMenu);
     $('#board-view').addEventListener('contextmenu', onContextMenu);
@@ -4085,6 +4100,11 @@
     };
     $('#ctx-duplicate').addEventListener('click', run(duplicateTask));
     $('#ctx-delete').addEventListener('click', run(deleteTask));
+    $('#ctx-new').addEventListener('click', () => {
+      const { status } = taskMenu;
+      closeTaskMenu();
+      addTask(data.lists.durum.includes(status) ? { durum: status } : undefined);
+    });
     menu.addEventListener('contextmenu', (e) => e.preventDefault());
     menu.addEventListener('keydown', (e) => {
       const all = taskMenuItems();
@@ -4319,7 +4339,7 @@
   }
 
   function bindEvents() {
-    $('#btn-add').addEventListener('click', addTask);
+    $('#btn-add').addEventListener('click', () => addTask());
     setupSidebar();
 
     document.querySelectorAll('.view-btn').forEach((btn) => {

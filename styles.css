@@ -621,6 +621,7 @@ body.sidebar-collapsed .app-shell { grid-template-columns: var(--sidebar-w-colla
 .context-menu { position: fixed; top: 0; right: auto; left: 0; z-index: 90; min-width: 190px; transform-origin: top left; }
 #task-table tr.is-context td { background: var(--color-surface-hover); }
 .card.is-context { outline: 2px solid var(--color-primary-border); outline-offset: 1px; }
+.board-column.is-context { border-color: var(--color-primary-border); }
 
 main { padding: var(--space-4) var(--space-5); }
 
