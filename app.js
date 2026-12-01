@@ -922,20 +922,20 @@
       },
       onchange: (e) => onCardFieldChange(task.id, 'tamamlanmaTarihi', isIsoDate(e.target.value) ? e.target.value : ''),
     });
+    const days = task.tamamlanmaTarihi && !done ? daysUntil(task.tamamlanmaTarihi) : null;
+    const dateTone = days === null ? '' : days < 0 ? ' is-overdue' : days < YELLOW_DAYS ? ' is-due-soon' : '';
     const dateBtn = task.tamamlanmaTarihi
-      ? cardField('tamamlanmaTarihi', 'card-date', formatDate(task.tamamlanmaTarihi), () => openDateInput(dateInput),
+      ? cardField('tamamlanmaTarihi', `card-date${dateTone}`, formatDate(task.tamamlanmaTarihi), () => openDateInput(dateInput),
         icon('calendar', 'icon-sm'), formatDate(task.tamamlanmaTarihi))
       : cardField('tamamlanmaTarihi', 'card-date card-placeholder', 'Belirtilmemiş', () => openDateInput(dateInput),
         icon('plus', 'icon-sm'), 'Tarih');
 
-    const badgeCls = level === 'red' ? 'badge-danger' : level === 'yellow' ? 'badge-warning' : '';
     const indicators = buildIndicators(task);
     const meta = el('div', { class: 'card-meta' },
       sahip,
       indicators.length ? el('span', { class: 'card-indicators' }, ...indicators) : null,
       el('span', { class: 'card-due' },
-        el('span', { class: 'card-date-wrap' }, dateBtn, dateInput),
-        label && !done ? el('span', { class: `badge ${badgeCls}`.trim(), textContent: label }) : null),
+        el('span', { class: 'card-date-wrap' }, dateBtn, dateInput)),
     );
 
     const title = cardField('gorev', `card-title${task.gorev ? '' : ' is-empty'}`, task.gorev || 'İsimsiz görev',

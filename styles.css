@@ -1153,6 +1153,8 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .card-sahip, .card-due, .card-date { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .card-sahip.is-empty { color: var(--color-text-muted); }
 .card-date { gap: var(--space-1); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.card-date.is-due-soon { font-weight: 700; color: #dc6803; }
+.card-date.is-overdue { font-weight: 700; color: var(--color-danger); }
 
 .card-skeleton { gap: 10px; cursor: default; }
 .card-skeleton:hover { border-color: var(--color-border); box-shadow: var(--shadow-sm); transform: none; }
