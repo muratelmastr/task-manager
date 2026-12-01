@@ -508,7 +508,7 @@
   const ui = {
     view: (() => {
       const v = localStorage.getItem(VIEW_KEY);
-      return v === 'board' || v === 'report' || (v === 'timesheet' && timesheetEnabled) ? v : 'list';
+      return v === 'board' || v === 'report' || v === 'settings' || (v === 'timesheet' && timesheetEnabled) ? v : 'list';
     })(),
     shownCount: 0,
     showCompleted: false,
@@ -622,14 +622,17 @@
     $('#board-view').hidden = view !== 'board';
     $('#timesheet-view').hidden = view !== 'timesheet';
     $('#report-view').hidden = view !== 'report';
+    $('#settings-view').hidden = view !== 'settings';
     document.body.classList.toggle('view-timesheet', view === 'timesheet');
     document.body.classList.toggle('view-report', view === 'report');
     document.body.classList.toggle('view-board', view === 'board');
+    document.body.classList.toggle('view-settings', view === 'settings');
     placeSummaryBar(view === 'board');
     renderNav();
     if (view === 'board') renderBoard();
     else if (view === 'timesheet') { if (timesheet) timesheet.render(); }
     else if (view === 'report') { ui.loadingShown = isInitialLoading(); report.render(); }
+    else if (view === 'settings') renderSettings();
     else renderTable();
   }
 
@@ -2706,7 +2709,7 @@
     render();
     const extras = !!cloud && (attachmentsEnabled || commentsEnabled) && !!(source.ekSayisi || source.yorumSayisi);
     toast(extras ? 'Görev kopyalandı. Ekler ve yorumlar kopyalanıyor…' : 'Görev kopyalandı.');
-    if (!$('#task-dialog').open && !$('#settings-dialog').open && !$('#ts-dialog').open) openTaskDialog(copy);
+    if (!$('#task-dialog').open && !$('#ts-dialog').open) openTaskDialog(copy);
     if (cloud && (attachmentsEnabled || commentsEnabled)) copyTaskExtras(source, copy, extras);
   }
 
@@ -2786,7 +2789,20 @@
     else if (announced && copied) toast('Görevin ekleri ve yorumları kopyalandı.');
   }
 
-  // ---------- Settings (parametric lists) ----------
+  // ---------- Settings page (parametric lists) ----------
+  // The page lists the settings on the left; the selected one opens in a details panel on the right.
+
+  const SETTINGS_INFO = {
+    alan: { icon: 'tag', text: 'Görevin ait olduğu proje veya çalışma alanı.' },
+    sahip: { icon: 'user', text: 'Görevden sorumlu kişi.' },
+    durum: { icon: 'status', text: 'Görevin ilerleme durumu. Board sütunları bu sırayla gösterilir.' },
+    ortam: { icon: 'server', text: 'Görevin ilgili olduğu ortam.' },
+  };
+  const SETTINGS_PREVIEW = 5;
+  // key: setting open in the details panel. flash: { key, value, text } row to highlight after the
+  // next render. focus: data-focus id of the control to focus after the next render.
+  const settingsUi = { key: null, flash: null, focus: null };
+  const focusId = (...parts) => JSON.stringify(parts);
 
   function usageCount(key, value) {
     return data.tasks.filter((t) => t[key] === value).length;
@@ -2801,6 +2817,7 @@
       return false;
     }
     const idx = data.lists[key].indexOf(oldValue);
+    if (idx < 0) return false;
     data.lists[key][idx] = newValue;
     for (const t of data.tasks) if (t[key] === oldValue) t[key] = newValue;
     if (ui.filters[key]) ui.filters[key] = ui.filters[key].map((v) => (v === oldValue ? newValue : v));
@@ -2819,20 +2836,24 @@
       return;
     }
     if (!confirm(`"${value}" ${LIST_LABELS[key]} listesinden silinsin mi?`)) return;
+    const index = data.lists[key].indexOf(value);
+    if (index < 0) return;
     data.lists[key] = data.lists[key].filter((v) => v !== value);
+    const next = data.lists[key][index] !== undefined ? data.lists[key][index] : data.lists[key][index - 1];
+    settingsUi.focus = next !== undefined ? focusId(key, next, 'del') : focusId(key, 'add');
     save();
-    renderSettings();
     render();
   }
 
-  function moveValue(key, index, delta) {
+  function moveValue(key, value, delta) {
     const list = data.lists[key];
+    const index = list.indexOf(value);
     const target = index + delta;
-    if (target < 0 || target >= list.length) return;
+    if (index < 0 || target < 0 || target >= list.length) return;
     if (isFixedValue(key, list[index]) || isFixedValue(key, list[target])) return;
     [list[index], list[target]] = [list[target], list[index]];
+    settingsUi.focus = focusId(key, value, delta < 0 ? 'up' : 'down');
     save();
-    renderSettings();
     render();
   }
 
@@ -2845,94 +2866,280 @@
     }
     if (key === 'durum') data.lists.durum.splice(data.lists.durum.length - 1, 0, value);
     else data.lists[key].push(value);
+    settingsUi.flash = { key, value, text: 'Eklendi' };
+    settingsUi.focus = focusId(key, 'add');
     save();
-    renderSettings();
     render();
     return true;
   }
 
-  let settingsFlash = null;
+  // Opens the task list filtered to the tasks that use a value (completed ones included).
+  function showTasksWith(key, value) {
+    ui.search = '';
+    ui.filters = emptyFilters();
+    ui.filters[key] = [value];
+    ui.due = null;
+    ui.showCompleted = true;
+    ui.view = 'list';
+    localStorage.setItem(VIEW_KEY, ui.view);
+    resetPinned();
+    render();
+    window.scrollTo(0, 0);
+  }
 
   function iconButton(name, title, props = {}) {
     return el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', title, 'aria-label': props['aria-label'] || title, ...props }, icon(name, 'icon-sm'));
   }
 
+  const settingsValues = (key) => (key === 'sahip' && directory ? directory.map((u) => u.kullaniciAdi) : data.lists[key]);
+
+  // How a value looks on tasks (used as a preview in the settings list).
+  function valueChip(key, value) {
+    const tone = toneFor(key, value);
+    if (key === 'sahip') return el('span', { class: 'settings-chip' }, buildAvatar(value, 'avatar-sm'), el('span', { textContent: value }));
+    if (key === 'alan') return el('span', { class: `tag tone-${tone}`, textContent: value });
+    if (key === 'ortam') return el('span', { class: `env-chip tone-${tone}${value === DEFAULT_ORTAM ? ' is-default' : ''}` }, icon('server', 'icon-sm'), value);
+    return el('span', { class: `pill tone-${tone}` }, el('span', { class: `status-dot tone-${tone}`, 'aria-hidden': 'true' }), value);
+  }
+
   function renderSettings() {
-    const container = $('#settings-lists');
-    const flash = settingsFlash;
-    settingsFlash = null;
-    container.replaceChildren(...LIST_KEYS.map((key) => {
-      if (key === 'sahip' && directory) return buildUserListSection();
-      const list = data.lists[key];
-      const fixedLabel = key === 'ortam' ? 'Varsayılan ortam' : 'Sabit durum';
-      const items = list.map((value, i) => {
-        const fixed = isFixedValue(key, value);
-        const used = usageCount(key, value);
-        const input = el('input', {
-          type: 'text',
-          class: 'input input-sm',
-          value,
-          disabled: fixed,
-          'aria-label': `${LIST_LABELS[key]} değeri`,
-          title: fixed ? `${fixedLabel} – değiştirilemez` : `${value} – yeniden adlandırmak için düzenleyin`,
-          onchange: (e) => {
-            const next = str(e.target.value);
-            if (renameValue(key, value, e.target.value)) {
-              if (next !== value) settingsFlash = { key, value: next };
-              renderSettings();
-              render();
-            } else e.target.value = value;
-          },
-          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
-        });
-        const firstMovable = key === 'ortam' ? 1 : 0;
-        const lastMovable = key === 'durum' ? list.length - 2 : list.length - 1;
-        const flashed = flash && flash.key === key && flash.value === value;
-        const del = fixed
-          ? el('span', { class: 'settings-lock', title: `${fixedLabel} silinemez` }, icon('lock', 'icon-sm'))
-          : iconButton('trash', 'Sil', {
-            class: `btn btn-ghost btn-icon btn-sm btn-danger${used ? ' is-blocked' : ''}`,
-            'aria-label': used ? `Sil (${used} görevde kullanılıyor)` : `${value} değerini sil`,
-            onclick: () => removeValue(key, value),
-          });
-        return el('li', { class: flashed ? 'is-flashed' : '' },
-          input,
-          flashed ? el('span', { class: 'saved-flash', role: 'status' }, icon('check', 'icon-sm'), 'Kaydedildi') : null,
-          el('span', { class: `badge usage${used ? '' : ' is-zero'}`, title: 'Kullanıldığı görev sayısı', textContent: `${used} görev` }),
-          el('span', { class: 'settings-actions' },
-            iconButton('arrow-up', 'Yukarı taşı', { disabled: fixed || i <= firstMovable, onclick: () => moveValue(key, i, -1) }),
-            iconButton('arrow-down', 'Aşağı taşı', { disabled: fixed || i >= lastMovable, onclick: () => moveValue(key, i, 1) }),
-            del),
-        );
+    const view = $('#settings-view');
+    const active = document.activeElement;
+    const focus = settingsUi.focus || (active && view.contains(active) && active.dataset ? active.dataset.focus : null);
+    settingsUi.focus = null;
+    const loading = isInitialLoading();
+    ui.loadingShown = loading;
+    view.setAttribute('aria-busy', String(loading));
+    renderSettingsMaster(loading);
+    renderSettingsDetail(loading ? null : settingsUi.key);
+    settingsUi.flash = null;
+    if (focus) restoreSettingsFocus(focus);
+  }
+
+  function restoreSettingsFocus(id) {
+    const nodes = [...$('#settings-view').querySelectorAll('[data-focus]')];
+    const parts = JSON.parse(id);
+    const candidates = [id];
+    // A control that disappeared or got disabled (e.g. "Yukarı taşı" on the first row) hands focus to its row.
+    if (parts.length === 3) candidates.push(...['up', 'down', 'input', 'usage', 'del'].map((role) => focusId(parts[0], parts[1], role)), focusId(parts[0], 'add'));
+    for (const c of candidates) {
+      const node = nodes.find((n) => n.dataset.focus === c && !n.disabled && n.offsetParent !== null);
+      if (node) { node.focus(); return; }
+    }
+  }
+
+  function renderSettingsMaster(loading) {
+    const head = el('div', { class: 'settings-head', 'aria-hidden': 'true' },
+      el('span', { class: 'settings-head-name', textContent: 'Ayar' }),
+      el('span', { class: 'settings-head-preview', textContent: 'Değerler' }),
+      el('span', { class: 'settings-head-count', textContent: 'Adet' }));
+    const rows = LIST_KEYS.map((key) => {
+      if (loading) {
+        return el('li', {}, el('div', { class: 'settings-row is-loading' },
+          el('span', { class: 'skeleton settings-icon' }),
+          el('span', { class: 'skeleton', style: 'width:60%' }),
+          el('span', { class: 'skeleton settings-row-preview', style: 'width:70%' })));
+      }
+      const values = settingsValues(key);
+      const open = settingsUi.key === key;
+      const shown = values.slice(0, SETTINGS_PREVIEW);
+      return el('li', {}, el('button', {
+        type: 'button',
+        class: `settings-row${open ? ' is-open' : ''}`,
+        'aria-expanded': String(open),
+        'aria-controls': 'settings-detail',
+        dataset: { focus: focusId('row', key) },
+        onclick: () => openSettingsDetail(open ? null : key),
+      },
+        el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon(SETTINGS_INFO[key].icon)),
+        el('span', { class: 'settings-row-main' },
+          el('span', { class: 'settings-row-title', textContent: LIST_LABELS[key] }),
+          el('span', { class: 'settings-row-desc', textContent: SETTINGS_INFO[key].text })),
+        el('span', { class: 'settings-row-preview', 'aria-hidden': 'true' },
+          ...shown.map((v) => valueChip(key, v)),
+          values.length > shown.length ? el('span', { class: 'settings-more', textContent: `+${values.length - shown.length}` }) : null),
+        el('span', { class: 'settings-row-count', textContent: `${values.length} değer` }),
+        icon('chevron-right', 'settings-row-chevron')));
+    });
+    $('#settings-master').replaceChildren(el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Liste değerleri' }, ...rows)));
+  }
+
+  function openSettingsDetail(key) {
+    const prev = settingsUi.key;
+    settingsUi.key = key;
+    settingsUi.focus = focusId('row', key || prev);
+    renderSettings();
+    // Narrow screens show only the details panel: move focus into it.
+    if (key && $('#settings-master').offsetParent === null) $('#settings-detail-title').focus();
+  }
+
+  function renderSettingsDetail(key) {
+    const panel = $('#settings-detail');
+    $('#settings-view').classList.toggle('has-detail', !!key);
+    panel.hidden = !key;
+    if (!key) {
+      panel.replaceChildren();
+      return;
+    }
+    const readOnly = key === 'sahip' && !!directory;
+    const note = (iconName, text) => el('p', { class: 'settings-note' }, icon(iconName, 'icon-sm'), el('span', { textContent: text }));
+    const notes = readOnly
+      ? [note('lock', 'Sahip listesi kullanıcı hesaplarından otomatik oluşur; burada değiştirilemez.')]
+      : [note('info', 'Bir değeri yeniden adlandırdığınızda onu kullanan görevler de güncellenir. Görevlerde kullanılan değerler silinemez.')];
+    if (key === 'durum') notes.push(note('lock', `"${DONE}" durumu sabittir ve her zaman en sonda yer alır.`));
+    if (key === 'ortam') notes.push(note('lock', `Varsayılan "${DEFAULT_ORTAM}" değeri yeni görevlere atanır; değiştirilemez ve silinemez.`));
+    panel.replaceChildren(
+      el('div', { class: 'settings-detail-head' },
+        el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon(SETTINGS_INFO[key].icon)),
+        el('div', { class: 'settings-detail-heading' },
+          el('h2', { id: 'settings-detail-title', tabIndex: -1 },
+            LIST_LABELS[key],
+            el('span', { class: 'count-badge', textContent: String(settingsValues(key).length) })),
+          el('p', { class: 'settings-detail-desc', textContent: SETTINGS_INFO[key].text })),
+        iconButton('x', 'Kapat', { class: 'btn btn-ghost btn-icon settings-detail-close', dataset: { focus: focusId('close') }, onclick: () => openSettingsDetail(null) })),
+      el('div', { class: 'settings-detail-body' }, ...notes, readOnly ? buildUserList() : buildValueList(key)),
+      ...(readOnly ? [] : [buildAddRow(key)]));
+    const flashed = panel.querySelector('.settings-value.is-flashed');
+    if (flashed) flashed.scrollIntoView({ block: 'nearest' });
+  }
+
+  // "12 görev": opens the task list filtered to the value (for lists with a toolbar filter).
+  function usageControl(key, item, used) {
+    if (!used) return el('span', { class: 'badge usage is-zero', title: 'Bu değer hiçbir görevde kullanılmıyor', textContent: 'Kullanılmıyor' });
+    const text = `${used} görev`;
+    if (!FILTER_KEYS.includes(key)) return el('span', { class: 'badge usage', title: 'Kullanıldığı görev sayısı', textContent: text });
+    return el('button', {
+      type: 'button',
+      class: 'badge usage usage-link',
+      title: 'Bu değeri kullanan görevleri listede göster',
+      onclick: () => showTasksWith(key, item.value),
+    }, text, icon('chevron-right', 'icon-sm'));
+  }
+
+  function flashRow(li, text) {
+    li.querySelector('.saved-flash')?.remove();
+    li.classList.remove('is-flashed');
+    void li.offsetWidth; // restarts the highlight animation
+    li.classList.add('is-flashed');
+    const badge = el('span', { class: 'saved-flash', role: 'status' }, icon('check', 'icon-sm'), text);
+    badge.addEventListener('animationend', () => badge.remove());
+    li.querySelector('.settings-value-field').append(badge);
+  }
+
+  function buildValueList(key) {
+    const list = data.lists[key];
+    const label = LIST_LABELS[key];
+    const fixedLabel = key === 'ortam' ? 'Varsayılan ortam' : 'Sabit durum';
+    const firstMovable = key === 'ortam' ? 1 : 0;
+    const lastMovable = key === 'durum' ? list.length - 2 : list.length - 1;
+    const flash = settingsUi.flash && settingsUi.flash.key === key ? settingsUi.flash : null;
+    return el('ul', { class: 'settings-values', 'aria-label': `${label} değerleri` }, ...list.map((value, i) => {
+      // item.value follows renames.
+      const item = { value };
+      const fixed = isFixedValue(key, value);
+      const used = usageCount(key, value);
+      const marker = key === 'sahip' ? buildAvatar(value, 'avatar-sm') : el('span', { class: 'status-dot', 'aria-hidden': 'true' });
+      const input = el('input', {
+        type: 'text',
+        class: 'input input-sm settings-value-input',
+        value,
+        disabled: fixed,
+        'aria-label': `${label} değeri`,
+        title: fixed ? `${fixedLabel} – değiştirilemez` : 'Yeniden adlandırmak için düzenleyin',
+        onkeydown: (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          } else if (e.key === 'Escape' && input.value !== item.value) {
+            e.preventDefault();
+            e.stopPropagation();
+            input.value = item.value;
+          }
+        },
+        onchange: () => commit(),
       });
-      const addInput = el('input', { type: 'text', class: 'input input-sm', placeholder: `Yeni ${LIST_LABELS[key].toLocaleLowerCase('tr')}…`, 'aria-label': `Yeni ${LIST_LABELS[key].toLocaleLowerCase('tr')} ekle` });
-      const doAdd = () => { if (addValue(key, addInput.value)) $(`#settings-add-${key}`)?.focus(); };
-      addInput.id = `settings-add-${key}`;
-      addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
-      return el('section', { class: 'settings-list' },
-        el('h3', {}, LIST_LABELS[key], el('span', { class: 'count-badge', textContent: String(list.length) })),
-        key === 'ortam' ? el('p', { class: 'settings-note' }, icon('lock', 'icon-sm'), `Varsayılan "${DEFAULT_ORTAM}" değeri yeni görevlere atanır; değiştirilemez ve silinemez.`) : null,
-        el('ul', {}, ...items),
-        el('div', { class: 'add-row' }, addInput, el('button', { type: 'button', class: 'btn btn-sm', onclick: doAdd }, icon('plus', 'icon-sm'), 'Ekle')),
-      );
+      const up = iconButton('arrow-up', 'Yukarı taşı', { disabled: fixed || i <= firstMovable, onclick: () => moveValue(key, item.value, -1) });
+      const down = iconButton('arrow-down', 'Aşağı taşı', { disabled: fixed || i >= lastMovable, onclick: () => moveValue(key, item.value, 1) });
+      const del = fixed
+        ? el('span', { class: 'settings-lock', title: `${fixedLabel} silinemez` }, icon('lock', 'icon-sm'))
+        : iconButton('trash', 'Sil', {
+          class: `btn btn-ghost btn-icon btn-sm btn-danger${used ? ' is-blocked' : ''}`,
+          title: used ? `${used} görevde kullanıldığı için silinemez` : 'Sil',
+          onclick: () => removeValue(key, item.value),
+        });
+      const usage = usageControl(key, item, used);
+      const li = el('li', { class: 'settings-value' },
+        marker,
+        el('span', { class: 'settings-value-field' }, input),
+        usage,
+        el('span', { class: 'settings-actions' }, up, down, del));
+      // Renames update the row in place, so focus stays where it is (e.g. while tabbing on).
+      function commit() {
+        const old = item.value;
+        const next = str(input.value);
+        if (next === old || !renameValue(key, old, next)) {
+          input.value = old;
+          return;
+        }
+        item.value = next;
+        input.value = next;
+        sync();
+        flashRow(li, 'Kaydedildi');
+        renderSettingsMaster(false);
+        renderFilterOptions();
+        updateFilterUi();
+      }
+      // Applies everything that depends on the value's text.
+      function sync() {
+        if (key === 'sahip') updateAvatar(marker, item.value);
+        else setTone(marker, toneFor(key, item.value));
+        if (!fixed) del.setAttribute('aria-label', used ? `${item.value} silinemez (${used} görevde kullanılıyor)` : `${item.value} değerini sil`);
+        for (const [node, role] of [[input, 'input'], [usage, 'usage'], [up, 'up'], [down, 'down'], [del, 'del']]) {
+          if (node.matches('button, input')) node.dataset.focus = focusId(key, item.value, role);
+        }
+      }
+      sync();
+      if (flash && flash.value === value) flashRow(li, flash.text);
+      return li;
     }));
   }
 
+  function buildAddRow(key) {
+    const lower = LIST_LABELS[key].toLocaleLowerCase('tr');
+    const input = el('input', {
+      type: 'text',
+      class: 'input input-sm',
+      placeholder: `Yeni ${lower}…`,
+      'aria-label': `Yeni ${lower} ekle`,
+      dataset: { focus: focusId(key, 'add') },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addValue(key, input.value);
+        } else if (e.key === 'Escape' && input.value) {
+          e.preventDefault();
+          input.value = '';
+        }
+      },
+    });
+    return el('div', { class: 'settings-detail-foot' },
+      input,
+      el('button', { type: 'button', class: 'btn btn-sm', onclick: () => addValue(key, input.value) }, icon('plus', 'icon-sm'), 'Ekle'));
+  }
+
   // Signed-in mode: owners are the user accounts (/users).
-  function buildUserListSection() {
-    const items = directory.map((u) => {
-      const used = usageCount('sahip', u.kullaniciAdi);
-      return el('li', { class: 'settings-user' },
-        buildAvatar(u.kullaniciAdi, 'avatar-sm'),
+  function buildUserList() {
+    return el('ul', { class: 'settings-values', 'aria-label': 'Kullanıcılar' }, ...directory.map((u) => {
+      const item = { value: u.kullaniciAdi };
+      const usage = usageControl('sahip', item, usageCount('sahip', u.kullaniciAdi));
+      if (usage.matches('button')) usage.dataset.focus = focusId('sahip', u.kullaniciAdi, 'usage');
+      return el('li', { class: 'settings-value settings-user' },
+        buildAvatar(u.kullaniciAdi),
         el('span', { class: 'settings-user-name' },
           el('strong', { textContent: u.kullaniciAdi }),
           el('span', { class: 'settings-user-meta', textContent: `${fullName(u)} · ${u.email}` })),
-        el('span', { class: `badge usage${used ? '' : ' is-zero'}`, title: 'Kullanıldığı görev sayısı', textContent: `${used} görev` }));
-    });
-    return el('section', { class: 'settings-list' },
-      el('h3', {}, LIST_LABELS.sahip, el('span', { class: 'count-badge', textContent: String(directory.length) })),
-      el('p', { class: 'settings-note' }, icon('lock', 'icon-sm'), 'Sahip listesi kullanıcı hesaplarından otomatik oluşur.'),
-      el('ul', {}, ...items));
+        usage);
+    }));
   }
   // ---------- Import / Export ----------
 
@@ -3147,7 +3354,7 @@
 
   const isEditing = () => {
     const a = document.activeElement;
-    return !!(a && a.closest && ((a.closest('#task-body, #board-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#settings-dialog').open || $('#ts-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
+    return !!(a && a.closest && ((a.closest('#task-body, #board-view, #settings-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#ts-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
   };
 
   function renderWhenIdle() {
@@ -3622,7 +3829,7 @@
     window.addEventListener('online', () => sync({ pull: true }));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync({ pull: true }); });
     document.addEventListener('focusout', () => setTimeout(() => { if (cloud.renderPending) renderWhenIdle(); }, 0));
-    ['task-dialog', 'settings-dialog'].forEach((id) => $(`#${id}`).addEventListener('close', () => { if (cloud.renderPending) renderWhenIdle(); }));
+    $('#task-dialog').addEventListener('close', () => { if (cloud.renderPending) renderWhenIdle(); });
     window.addEventListener('beforeunload', (e) => {
       if (!leaving && hasPendingChanges()) { e.preventDefault(); e.returnValue = ''; }
     });
@@ -4078,9 +4285,9 @@
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
-    // Choosing a page, a menu action or Ayarlar closes the drawer.
+    // Choosing a page or a menu action closes the drawer.
     sidebar.addEventListener('click', (e) => {
-      if (isDrawer() && e.target.closest('.view-btn, .menu-item, #btn-settings')) closeDrawer();
+      if (isDrawer() && e.target.closest('.view-btn, .menu-item')) closeDrawer();
     });
     drawerQuery.addEventListener('change', () => closeDrawer());
   }
@@ -4091,6 +4298,7 @@
     report: ['Görevler', 'Rapor'],
     'timesheet:entries': ['Timesheet', 'Girişler'],
     'timesheet:report': ['Timesheet', 'Rapor'],
+    settings: ['Ayarlar', 'Liste değerleri'],
   };
 
   function renderNav() {
@@ -4106,7 +4314,7 @@
     $('#page-section').lang = section === 'Timesheet' ? 'en' : '';
     $('#page-title').textContent = title;
     document.title = `${title} · ${section} – SkyTrack`;
-    $('#btn-add').hidden = ui.view === 'timesheet' || ui.view === 'report';
+    $('#btn-add').hidden = ui.view === 'timesheet' || ui.view === 'report' || ui.view === 'settings';
     $('#ts-add').hidden = ui.view !== 'timesheet';
   }
 
@@ -4217,9 +4425,11 @@
       });
     });
 
-    $('#btn-settings').addEventListener('click', () => {
-      renderSettings();
-      $('#settings-dialog').showModal();
+    $('#settings-view').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && settingsUi.key && !e.defaultPrevented) {
+        e.preventDefault();
+        openSettingsDetail(null);
+      }
     });
 
     $('#btn-export-json').addEventListener('click', exportJson);
@@ -4260,7 +4470,6 @@
       if (!cloud && e.key === STORAGE_KEY) {
         data = load();
         render();
-        if ($('#settings-dialog').open) renderSettings();
         if ($('#task-dialog').open) $('#task-dialog').close();
       }
     });
