@@ -34,6 +34,7 @@ const TASK_FIELDS = {
   sahip: (v) => isStr(v, 200),
   durum: (v) => isStr(v, 200, 1),
   oncelik: (v) => typeof v === 'string' && ['', 'Yüksek', 'Orta', 'Düşük'].includes(v),
+  ortam: (v) => isStr(v, 200),
   tamamlanmaTarihi: (v) => v === '' || isDate(v),
   completedAt: (v) => isStr(v, 40),
   createdAt: (v) => isStr(v, 40),
@@ -102,7 +103,7 @@ function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now()) {
       return fieldsOk(oldV, newV, TASK_FIELDS);
     }
     case 'lists':
-      return newV != null && ['alan', 'sahip', 'durum'].includes(key) && isStr(newV, 20000);
+      return newV != null && ['alan', 'sahip', 'durum', 'ortam'].includes(key) && isStr(newV, 20000);
     case 'taskNumbers':
       return oldV === undefined && newV != null && /^[1-9][0-9]{0,6}$/.test(key) && isStr(newV, 120);
     case 'details':

@@ -27,6 +27,9 @@
         "oncelik": {
           ".validate": "newData.isString() && (newData.val() === '' || newData.val() === 'Yüksek' || newData.val() === 'Orta' || newData.val() === 'Düşük')"
         },
+        "ortam": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
         "tamamlanmaTarihi": {
           ".validate": "newData.isString() && (newData.val() === '' || newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/))"
         },
@@ -63,7 +66,7 @@
       ".read": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists()",
       "$key": {
         ".write": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists() && newData.exists()",
-        ".validate": "($key === 'alan' || $key === 'sahip' || $key === 'durum') && newData.isString() && newData.val().length <= 20000"
+        ".validate": "($key === 'alan' || $key === 'sahip' || $key === 'durum' || $key === 'ortam') && newData.isString() && newData.val().length <= 20000"
       }
     },
     "taskNumbers": {

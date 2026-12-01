@@ -34,8 +34,14 @@
   const BACKUP_WARN_DAYS = 7;
   const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 
-  const LIST_LABELS = { alan: 'Alan', sahip: 'Sahip', durum: 'Durum' };
+  const LIST_LABELS = { alan: 'Alan', sahip: 'Sahip', durum: 'Durum', ortam: 'Ortam' };
   const LIST_KEYS = Object.keys(LIST_LABELS);
+  // Lists with a filter in the toolbar.
+  const FILTER_KEYS = ['alan', 'sahip', 'durum'];
+
+  // Ortam values come from the settings. The default is fixed: it is always first in the list,
+  // can't be renamed or removed, and is stored as a missing field (like the default priority).
+  const DEFAULT_ORTAM = 'N/A';
 
   // Fixed priority levels (not editable in settings). Ordered from highest to lowest.
   const PRIORITIES = ['Yüksek', 'Orta', 'Düşük'];
@@ -52,6 +58,7 @@
     alan: ['Skymate', 'SkyBee', 'Copilot Specialization', 'Fabric Specialization', 'Bulut360 - CRM', 'İş Ortağı Portalı', 'Sertifikasyon', 'Copilot Engage'],
     sahip: ['Murat', 'Serhat', 'Kaan', 'FurkanC', 'FurkanS', 'Erdem'],
     durum: ['Başlanmadı', 'Devam Ediyor', 'Beklemede', DONE],
+    ortam: [DEFAULT_ORTAM, 'Test', 'Pre-Prod', 'Prod'],
   };
 
   const collator = new Intl.Collator('tr', { sensitivity: 'base', numeric: true });
@@ -127,6 +134,7 @@
   const TONES = ['blue', 'violet', 'teal', 'pink', 'indigo', 'cyan', 'orange', 'moss', 'amber', 'green'];
   const EXTRA_STATUS_TONES = ['violet', 'teal', 'pink', 'indigo', 'cyan', 'orange', 'moss'];
   const STATUS_TONES = { 'başlanmadı': 'gray', 'devam ediyor': 'blue', 'beklemede': 'amber', 'tamamlandı': 'green' };
+  const ORTAM_TONES = { 'n/a': 'gray', test: 'teal', 'pre-prod': 'amber', prod: 'red' };
 
   function hashText(text) {
     let h = 0;
@@ -139,6 +147,7 @@
     if (key === 'durum') {
       return STATUS_TONES[value.toLocaleLowerCase('tr')] || EXTRA_STATUS_TONES[hashText(value) % EXTRA_STATUS_TONES.length];
     }
+    if (key === 'ortam' && ORTAM_TONES[value.toLocaleLowerCase('tr')]) return ORTAM_TONES[value.toLocaleLowerCase('tr')];
     return TONES[hashText(value) % TONES.length];
   }
 
@@ -293,17 +302,28 @@
     return PRIORITIES.find((p) => sameText(p, s)) || PRIORITY_ALIASES[s.toLowerCase()] || DEFAULT_PRIORITY;
   }
 
+  // A missing or empty value means the default (N/A).
+  function normalizeOrtam(value) {
+    const s = str(value);
+    return !s || sameText(s, DEFAULT_ORTAM) ? DEFAULT_ORTAM : s;
+  }
+
+  // Values that can't be moved, renamed or removed in the settings.
+  const isFixedValue = (key, value) => (key === 'durum' && value === DONE) || (key === 'ortam' && value === DEFAULT_ORTAM);
+
   function normalize(raw) {
     if (!raw || typeof raw !== 'object' || !raw.lists || typeof raw.lists !== 'object' || !Array.isArray(raw.tasks)) {
       throw new Error('Geçersiz dosya biçimi: "lists" ve "tasks" alanları bulunamadı.');
     }
     const lists = {};
     for (const key of LIST_KEYS) {
-      const arr = Array.isArray(raw.lists[key]) ? raw.lists[key] : [];
+      // Data saved before the Ortam list existed gets its default values.
+      const arr = Array.isArray(raw.lists[key]) ? raw.lists[key] : key === 'ortam' ? DEFAULT_LISTS.ortam : [];
       lists[key] = uniqueValues(arr.map(str));
     }
     lists.durum = lists.durum.filter((v) => !sameText(v, DONE));
     lists.durum.push(DONE);
+    lists.ortam = [DEFAULT_ORTAM, ...lists.ortam.filter((v) => !sameText(v, DEFAULT_ORTAM))];
 
     const seenIds = new Set();
     const tasks = raw.tasks.filter((t) => t && typeof t === 'object').map((t) => {
@@ -321,6 +341,7 @@
         sahip: str(t.sahip),
         durum,
         oncelik: normalizePriority(t.oncelik),
+        ortam: normalizeOrtam(t.ortam),
         tamamlanmaTarihi: isIsoDate(t.tamamlanmaTarihi) ? t.tamamlanmaTarihi : '',
         createdAt: created,
         updatedAt: str(t.updatedAt) || created,
@@ -522,7 +543,7 @@
   }
 
   // Board columns are the statuses, so the Durum filter is hidden and ignored there.
-  const activeFilterKeys = () => (ui.view === 'board' ? LIST_KEYS.filter((k) => k !== 'durum') : LIST_KEYS);
+  const activeFilterKeys = () => (ui.view === 'board' ? FILTER_KEYS.filter((k) => k !== 'durum') : FILTER_KEYS);
   const statusFilter = () => (ui.view === 'board' ? [] : ui.filters.durum);
   const doneFiltered = () => statusFilter().includes(DONE);
 
@@ -535,7 +556,7 @@
     if (ui.due && dueInfo(t).level !== ui.due) return false;
     const q = ui.search.trim().toLocaleLowerCase('tr');
     if (q) {
-      const hay = [t.alan, t.gorev, t.sahip, t.durum, t.oncelik, taskNoLabel(t)].join(' ').toLocaleLowerCase('tr');
+      const hay = [t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, taskNoLabel(t)].join(' ').toLocaleLowerCase('tr');
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -624,7 +645,7 @@
   }
 
   function renderFilterOptions() {
-    for (const key of LIST_KEYS) {
+    for (const key of FILTER_KEYS) {
       const values = data.lists[key];
       ui.filters[key] = values.filter((v) => ui.filters[key].includes(v)); // list order, drop removed values
       const panel = $(`#filter-${key}-panel`);
@@ -660,7 +681,8 @@
 
   function fillOptions(select, key, value, emptyLabel = '— Seçiniz —') {
     select.replaceChildren();
-    if (key !== 'durum' || !value) select.append(el('option', { value: '', textContent: emptyLabel }));
+    // Durum and Ortam always have a value, so they get no empty choice.
+    if ((key !== 'durum' && key !== 'ortam') || !value) select.append(el('option', { value: '', textContent: emptyLabel }));
     for (const v of data.lists[key]) select.append(el('option', { value: v, textContent: v }));
     if (value && !data.lists[key].includes(value)) {
       select.append(el('option', { value, textContent: `${value} (listede yok)` }));
@@ -844,12 +866,13 @@
   }
   // ---------- Board view ----------
 
-  // Quick edits on cards: Sahip, Öncelik and Alan open a picker, the date opens the browser's
+  // Quick edits on cards: Sahip, Öncelik, Alan and Ortam open a picker, the date opens the browser's
   // calendar and the title turns into a text box. Clicks elsewhere on the card open the dialog.
-  const FIELD_LABELS = { sahip: 'Sahip', oncelik: 'Öncelik', alan: 'Alan', tamamlanmaTarihi: 'Tamamlanma Tarihi', gorev: 'Görev' };
+  const FIELD_LABELS = { sahip: 'Sahip', oncelik: 'Öncelik', alan: 'Alan', ortam: 'Ortam', tamamlanmaTarihi: 'Tamamlanma Tarihi', gorev: 'Görev' };
+  const PICKER_FIELDS = ['sahip', 'oncelik', 'alan', 'ortam'];
 
   function cardField(field, cls, label, onActivate, ...children) {
-    const picker = field === 'sahip' || field === 'oncelik' || field === 'alan';
+    const picker = PICKER_FIELDS.includes(field);
     return el('button', {
       type: 'button',
       class: `card-field ${cls}`.trim(),
@@ -880,6 +903,8 @@
     const alan = task.alan
       ? cardField('alan', `tag card-alan tone-${toneFor('alan', task.alan)}`, task.alan, pick('alan'), task.alan)
       : cardField('alan', 'card-placeholder', 'Seçilmemiş', pick('alan'), icon('plus', 'icon-sm'), 'Alan');
+    const ortam = cardField('ortam', `env-chip tone-${toneFor('ortam', task.ortam)}${task.ortam === DEFAULT_ORTAM ? ' is-default' : ''}`,
+      task.ortam, pick('ortam'), icon('server', 'icon-sm'), el('span', { class: 'card-field-text', textContent: task.ortam }));
 
     const dateInput = el('input', {
       type: 'date',
@@ -921,8 +946,8 @@
       class: classes.join(' '),
       draggable: true,
       tabIndex: 0,
-      title: 'Detayı açmak için tıklayın, durumunu değiştirmek için sürükleyin. Sahip, öncelik, tarih, alan ve isim üzerlerine tıklanarak değiştirilebilir.',
-      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}`,
+      title: 'Detayı açmak için tıklayın, durumunu değiştirmek için sürükleyin. Sahip, öncelik, ortam, tarih, alan ve isim üzerlerine tıklanarak değiştirilebilir.',
+      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${task.ortam !== DEFAULT_ORTAM ? `, ortam ${task.ortam}` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}`,
       dataset: { id: task.id },
       onclick: () => openTaskDialog(task),
       onkeydown: (e) => {
@@ -940,7 +965,7 @@
     el('div', { class: 'card-top' },
       richTasks ? el('span', { class: `card-no${task.no ? '' : ' is-pending'}`, textContent: taskNoLabel(task) || '#…' }) : null,
       alan,
-      oncelik),
+      el('span', { class: 'card-chips' }, ortam, oncelik)),
     title,
     meta);
     return card;
@@ -1022,7 +1047,7 @@
     input.select();
   }
 
-  // Shared picker for Sahip, Öncelik and Alan on board cards.
+  // Shared picker for Sahip, Öncelik, Alan and Ortam on board cards.
   const cardPicker = { taskId: null, field: null, trigger: null, anchorTop: 0 };
   const cardPickerItems = () => [...$('#card-picker').querySelectorAll('[role="option"]')];
 
@@ -1035,9 +1060,9 @@
     }
     const lead = field === 'sahip'
       ? (v) => buildAvatar(v, 'avatar-sm')
-      : (v) => el('span', { class: `status-dot tone-${toneFor('alan', v)}`, 'aria-hidden': 'true' });
+      : (v) => el('span', { class: `status-dot tone-${toneFor(field, v)}`, 'aria-hidden': 'true' });
     const options = data.lists[field].map((v) => ({ value: v, label: v, lead: lead(v) }));
-    // Alan is required, so it has no empty choice (same as the details dialog).
+    // Alan is required and Ortam always has a value, so they have no empty choice (same as the details dialog).
     if (field === 'sahip') options.unshift({ value: '', label: 'Atanmamış', lead: lead('') });
     const current = task[field];
     if (current && !data.lists[field].includes(current)) options.push({ value: current, label: `${current} (listede yok)`, lead: lead(current) });
@@ -1370,6 +1395,7 @@
       sahip: form.elements.sahip.value,
       durum: form.elements.durum.value,
       oncelik: normalizePriority(form.elements.oncelik.value),
+      ortam: normalizeOrtam(form.elements.ortam.value),
       tamamlanmaTarihi: isIsoDate(tarih) ? tarih : '',
     };
     let task = editingTask;
@@ -2494,7 +2520,7 @@
   }
 
   function updateFilterUi() {
-    for (const key of LIST_KEYS) {
+    for (const key of FILTER_KEYS) {
       $(`#filter-${key}`).closest('.filter-control').classList.toggle('is-active', ui.filters[key].length > 0);
     }
     $('#btn-my-tasks').setAttribute('aria-pressed', String(isMyTasks()));
@@ -2572,6 +2598,7 @@
       sahip: ui.filters.sahip[0] || '',
       durum: statusFilter().find((s) => s !== DONE) || firstOpenStatus(),
       oncelik: DEFAULT_PRIORITY,
+      ortam: DEFAULT_ORTAM,
       tamamlanmaTarihi: '',
       createdAt: ts,
       updatedAt: ts,
@@ -2632,6 +2659,7 @@
       sahip: '',
       durum: source.durum === DONE ? firstOpenStatus() : source.durum,
       oncelik: source.oncelik,
+      ortam: source.ortam,
       tamamlanmaTarihi: source.tamamlanmaTarihi,
       no: null,
       aciklama: '',
@@ -2762,7 +2790,7 @@
     const idx = data.lists[key].indexOf(oldValue);
     data.lists[key][idx] = newValue;
     for (const t of data.tasks) if (t[key] === oldValue) t[key] = newValue;
-    ui.filters[key] = ui.filters[key].map((v) => (v === oldValue ? newValue : v));
+    if (ui.filters[key]) ui.filters[key] = ui.filters[key].map((v) => (v === oldValue ? newValue : v));
     save();
     return true;
   }
@@ -2788,7 +2816,7 @@
     const list = data.lists[key];
     const target = index + delta;
     if (target < 0 || target >= list.length) return;
-    if (key === 'durum' && (list[index] === DONE || list[target] === DONE)) return;
+    if (isFixedValue(key, list[index]) || isFixedValue(key, list[target])) return;
     [list[index], list[target]] = [list[target], list[index]];
     save();
     renderSettings();
@@ -2823,8 +2851,9 @@
     container.replaceChildren(...LIST_KEYS.map((key) => {
       if (key === 'sahip' && directory) return buildUserListSection();
       const list = data.lists[key];
+      const fixedLabel = key === 'ortam' ? 'Varsayılan ortam' : 'Sabit durum';
       const items = list.map((value, i) => {
-        const fixed = key === 'durum' && value === DONE;
+        const fixed = isFixedValue(key, value);
         const used = usageCount(key, value);
         const input = el('input', {
           type: 'text',
@@ -2832,7 +2861,7 @@
           value,
           disabled: fixed,
           'aria-label': `${LIST_LABELS[key]} değeri`,
-          title: fixed ? 'Sabit durum – değiştirilemez' : `${value} – yeniden adlandırmak için düzenleyin`,
+          title: fixed ? `${fixedLabel} – değiştirilemez` : `${value} – yeniden adlandırmak için düzenleyin`,
           onchange: (e) => {
             const next = str(e.target.value);
             if (renameValue(key, value, e.target.value)) {
@@ -2843,10 +2872,11 @@
           },
           onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         });
+        const firstMovable = key === 'ortam' ? 1 : 0;
         const lastMovable = key === 'durum' ? list.length - 2 : list.length - 1;
         const flashed = flash && flash.key === key && flash.value === value;
         const del = fixed
-          ? el('span', { class: 'settings-lock', title: 'Sabit durum silinemez' }, icon('lock', 'icon-sm'))
+          ? el('span', { class: 'settings-lock', title: `${fixedLabel} silinemez` }, icon('lock', 'icon-sm'))
           : iconButton('trash', 'Sil', {
             class: `btn btn-ghost btn-icon btn-sm btn-danger${used ? ' is-blocked' : ''}`,
             'aria-label': used ? `Sil (${used} görevde kullanılıyor)` : `${value} değerini sil`,
@@ -2857,7 +2887,7 @@
           flashed ? el('span', { class: 'saved-flash', role: 'status' }, icon('check', 'icon-sm'), 'Kaydedildi') : null,
           el('span', { class: `badge usage${used ? '' : ' is-zero'}`, title: 'Kullanıldığı görev sayısı', textContent: `${used} görev` }),
           el('span', { class: 'settings-actions' },
-            iconButton('arrow-up', 'Yukarı taşı', { disabled: fixed || i === 0, onclick: () => moveValue(key, i, -1) }),
+            iconButton('arrow-up', 'Yukarı taşı', { disabled: fixed || i <= firstMovable, onclick: () => moveValue(key, i, -1) }),
             iconButton('arrow-down', 'Aşağı taşı', { disabled: fixed || i >= lastMovable, onclick: () => moveValue(key, i, 1) }),
             del),
         );
@@ -2868,6 +2898,7 @@
       addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
       return el('section', { class: 'settings-list' },
         el('h3', {}, LIST_LABELS[key], el('span', { class: 'count-badge', textContent: String(list.length) })),
+        key === 'ortam' ? el('p', { class: 'settings-note' }, icon('lock', 'icon-sm'), `Varsayılan "${DEFAULT_ORTAM}" değeri yeni görevlere atanır; değiştirilemez ve silinemez.`) : null,
         el('ul', {}, ...items),
         el('div', { class: 'add-row' }, addInput, el('button', { type: 'button', class: 'btn btn-sm', onclick: doAdd }, icon('plus', 'icon-sm'), 'Ekle')),
       );
@@ -3013,7 +3044,7 @@
         if (!confirm(`Açıklamalar alınamadı (${err.message}). Excel açıklamasız oluşturulsun mu?`)) return;
       }
     }
-    const headers = ['No', 'Alan', 'Görev', 'Sahip', 'Durum', 'Öncelik', 'Tamamlanma Tarihi', 'Tamamlandığı Zaman', 'Açıklama'];
+    const headers = ['No', 'Alan', 'Görev', 'Sahip', 'Durum', 'Öncelik', 'Ortam', 'Tamamlanma Tarihi', 'Tamamlandığı Zaman', 'Açıklama'];
     const sorted = [...data.tasks].sort((a, b) => {
       const ad = a.durum === DONE ? 1 : 0;
       const bd = b.durum === DONE ? 1 : 0;
@@ -3024,21 +3055,21 @@
       ui.sort = prevSort;
       return r;
     });
-    const aoa = [headers, ...sorted.map((t) => [t.no || '', t.alan, t.gorev, t.sahip, t.durum, t.oncelik, '', t.completedAt ? formatDateTime(t.completedAt) : '', htmlToText(descriptions.get(t.id) || '')])];
+    const aoa = [headers, ...sorted.map((t) => [t.no || '', t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, '', t.completedAt ? formatDateTime(t.completedAt) : '', htmlToText(descriptions.get(t.id) || '')])];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     sorted.forEach((t, i) => {
       if (!t.tamamlanmaTarihi) return;
-      const ref = XLSX.utils.encode_cell({ r: i + 1, c: 6 });
+      const ref = XLSX.utils.encode_cell({ r: i + 1, c: headers.indexOf('Tamamlanma Tarihi') });
       ws[ref] = { t: 'n', v: excelSerial(t.tamamlanmaTarihi), z: 'dd.mm.yyyy' };
     });
-    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 60 }];
+    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 60 }];
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(sorted.length, 1), c: headers.length - 1 } }) };
 
     const maxLen = Math.max(...LIST_KEYS.map((k) => data.lists[k].length));
-    const listAoa = [['Alanlar', 'Sahip', 'Durum']];
+    const listAoa = [['Alanlar', 'Sahip', 'Durum', 'Ortam']];
     for (let i = 0; i < maxLen; i += 1) listAoa.push(LIST_KEYS.map((k) => data.lists[k][i] || ''));
     const wsLists = XLSX.utils.aoa_to_sheet(listAoa);
-    wsLists['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 16 }];
+    wsLists['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 16 }, { wch: 14 }];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Görevler');
@@ -3054,6 +3085,8 @@
     // The default priority is stored as a missing field, so records written before priorities
     // existed keep their signature and older clients/rules keep accepting default tasks.
     if (t.oncelik !== DEFAULT_PRIORITY) v.oncelik = t.oncelik;
+    // Same for the default Ortam (N/A).
+    if (t.ortam !== DEFAULT_ORTAM) v.ortam = t.ortam;
     if (t.createdBy) v.createdBy = t.createdBy;
     if (t.no) v.no = t.no;
     if (t.aciklamaVar) v.aciklamaVar = true;
@@ -3064,6 +3097,7 @@
   const taskSig = (t) => {
     const sig = [t.gorev, t.alan, t.sahip, t.durum, t.tamamlanmaTarihi, t.completedAt || ''];
     if (t.oncelik !== DEFAULT_PRIORITY) sig.push(t.oncelik);
+    if (t.ortam !== DEFAULT_ORTAM) sig.push(`env:${t.ortam}`);
     if (t.createdBy) sig.push(`by:${t.createdBy}`);
     if (t.no) sig.push(`no:${t.no}`);
     if (t.aciklamaVar) sig.push('desc');
@@ -3084,6 +3118,7 @@
       sahip: str(v.sahip),
       durum: sameText(durum, DONE) ? DONE : durum,
       oncelik: normalizePriority(v.oncelik),
+      ortam: normalizeOrtam(v.ortam),
       tamamlanmaTarihi: isIsoDate(tarih) ? tarih : '',
       createdAt: str(v.createdAt) || nowIso(),
       updatedAt: str(v.updatedAt) || nowIso(),

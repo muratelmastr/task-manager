@@ -258,7 +258,7 @@ body {
 .switch input:focus-visible + .switch-track { box-shadow: var(--focus-ring); }
 
 /* Tones shared by tags, status pills and avatars */
-.tag, .pill, .avatar, .status-dot {
+.tag, .pill, .avatar, .status-dot, .env-chip {
   --tone-bg: #f2f4f7;
   --tone-fg: #344054;
   --tone-border: #e4e7ec;
@@ -275,6 +275,8 @@ body {
 .tone-cyan   { --tone-bg: #ecfdff; --tone-fg: #0e7090; --tone-border: #a5f0fc; --tone-dot: #06aed4; }
 .tone-orange { --tone-bg: #fef6ee; --tone-fg: #b93815; --tone-border: #f9dbaf; --tone-dot: #ef6820; }
 .tone-moss   { --tone-bg: #f5fbee; --tone-fg: #3f621a; --tone-border: #d0e6b2; --tone-dot: #669f2a; }
+/* Only for Ortam "Prod"; not used for hashed tones */
+.tone-red    { --tone-bg: #fef3f2; --tone-fg: #b42318; --tone-border: #fecdca; --tone-dot: #f04438; }
 
 /* Priority levels */
 .prio-high   { --prio-color: #e04f16; --prio-bg: #fef6ee; --prio-fg: #b93815; --prio-border: #f9dbaf; }
@@ -333,6 +335,24 @@ body {
   border: 1px solid var(--tone-border);
   border-radius: var(--radius-sm);
 }
+
+/* Ortam chip: outlined with a server icon, so it doesn't read as an Alan tag or a priority */
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 var(--space-2) 0 6px;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--tone-fg);
+  background: var(--color-surface);
+  border: 1px solid var(--tone-border);
+  border-radius: var(--radius-sm);
+}
+.env-chip .icon { flex: none; color: var(--tone-dot); }
+.env-chip.is-default { font-weight: 500; color: var(--color-text-muted); }
 
 /* Pill: Durum values */
 .pill {
@@ -1106,10 +1126,12 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .card.due-red::before { background: var(--color-danger); }
 .card.is-done { background: var(--color-surface-muted); box-shadow: none; }
 .card.is-done .card-title { color: var(--color-text-muted); text-decoration: line-through; text-decoration-color: var(--color-border-strong); }
-.card.is-done .card-alan, .card.is-done .avatar { opacity: .7; }
+.card.is-done .card-alan, .card.is-done .env-chip, .card.is-done .avatar { opacity: .7; }
 
-.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; }
+.card-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; }
 .card-top:empty { display: none; }
+/* Ortam and Öncelik stay together on the right; on narrow cards they move below a long Alan instead of cutting it off */
+.card-chips { display: flex; flex: none; align-items: center; gap: var(--space-2); max-width: 100%; margin-left: auto; }
 .card-top .prio-chip { flex: none; margin-left: auto; }
 .card.is-done .prio-chip { opacity: .7; }
 .card-no { flex: none; align-self: center; font-size: var(--font-xs); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text-muted); }
@@ -1135,7 +1157,7 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .card-skeleton { gap: 10px; cursor: default; }
 .card-skeleton:hover { border-color: var(--color-border); box-shadow: var(--shadow-sm); transform: none; }
 
-/* Quick edits on cards: Sahip, Öncelik, Alan, Tamamlanma Tarihi and the title are buttons */
+/* Quick edits on cards: Sahip, Öncelik, Alan, Ortam, Tamamlanma Tarihi and the title are buttons */
 :where(.card-field) {
   margin: 0;
   padding: 0;
@@ -1154,9 +1176,12 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .card-field-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta .card-field:hover, .card-meta .card-field.is-open,
 .card-title.card-field:hover { background: var(--color-surface-hover); }
-.card-field.tag:hover, .card-field.tag.is-open { box-shadow: 0 0 0 2px var(--tone-border); }
+.card-field.tag:hover, .card-field.tag.is-open,
+.card-field.env-chip:hover, .card-field.env-chip.is-open { box-shadow: 0 0 0 2px var(--tone-border); }
 .card-field.prio-chip:hover, .card-field.prio-chip.is-open { box-shadow: 0 0 0 2px var(--prio-border); }
 .card-top [data-field="alan"] { min-width: 0; margin-right: auto; }
+/* Long custom Ortam values are cut off */
+.card-top [data-field="ortam"] { min-width: 0; max-width: 160px; }
 .card-top [data-field="oncelik"] { flex: none; margin-left: auto; }
 .card-title.card-field { width: auto; max-width: calc(100% + 8px); margin: -2px -4px; padding: 2px 4px; }
 .card-title-input {
