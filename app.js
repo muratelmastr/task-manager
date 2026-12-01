@@ -1234,7 +1234,20 @@
     }
     const tasks = visibleTasks();
     ui.shownCount = tasks.length;
-    board.replaceChildren(...data.lists.durum.map((s) => buildColumn(s, tasks.filter((t) => t.durum === s))));
+    board.replaceChildren(...data.lists.durum.map((s) => buildColumn(s, boardColumnTasks(tasks, s))));
+  }
+
+  // Board columns ignore the list sort: lowest task number first, except Tamamlandı shows the
+  // highest (most recent) first. Tasks still waiting for a number are the newest. Pinned stay on top.
+  function boardColumnTasks(tasks, status) {
+    const dir = status === DONE ? -1 : 1;
+    const num = (t) => t.no || Infinity;
+    const inColumn = tasks.filter((t) => t.durum === status);
+    const rest = inColumn.filter((t) => !ui.pinned.has(t.id)).sort((a, b) => {
+      const res = num(a) === num(b) ? (a.createdAt || '').localeCompare(b.createdAt || '') : num(a) < num(b) ? -1 : 1;
+      return res * dir;
+    });
+    return [...inColumn.filter((t) => ui.pinned.has(t.id)), ...rest];
   }
   function isHiddenWhenDone() {
     return !ui.showCompleted && !doneFiltered();
