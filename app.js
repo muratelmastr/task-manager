@@ -4041,6 +4041,13 @@
       del.disabled = done;
       del.title = done ? 'Tamamlanan görevler silinemez' : '';
     }
+    // Zaman Gir needs the Timesheet (signed-in mode) and follows the same rule as the task details button.
+    const time = $('#ctx-time');
+    time.hidden = !task || !timesheet;
+    if (!time.hidden) {
+      time.disabled = !timesheet.isSelectable(task);
+      time.title = time.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : '';
+    }
     Object.assign(taskMenu, { taskId: task ? task.id : null, status, anchor, returnFocus: document.activeElement, anchorTop: anchor.getBoundingClientRect().top });
     anchor.classList.add('is-context');
     menu.hidden = false;
@@ -4100,6 +4107,12 @@
     };
     $('#ctx-duplicate').addEventListener('click', run(duplicateTask));
     $('#ctx-delete').addEventListener('click', run(deleteTask));
+    $('#ctx-time').addEventListener('click', () => {
+      const task = data.tasks.find((t) => t.id === taskMenu.taskId);
+      // Restore focus first so the time dialog hands it back to the card/row when it closes.
+      closeTaskMenu(true);
+      if (task && timesheet) timesheet.openEntry({ taskId: task.id });
+    });
     $('#ctx-new').addEventListener('click', () => {
       const { status } = taskMenu;
       closeTaskMenu();
