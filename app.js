@@ -457,6 +457,8 @@
   // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira }]
   let directory = null;
   let currentUser = null;
+  // The signed-in user's pending reminders (see Reminders): taskId -> [{ id, gorevId, zaman, not? }].
+  const myReminders = { byTask: new Map(), loaded: false, error: '', loading: null, again: false };
   if (cloud) {
     const cache = loadCloudCache();
     data = cache.data;
@@ -786,6 +788,9 @@
     if (hasDescription(task)) items.push(el('span', { class: 'indicator', title: 'Açıklaması var' }, icon('text', 'icon-sm')));
     if (task.ekSayisi) items.push(el('span', { class: 'indicator', title: `${task.ekSayisi} ek` }, icon('paperclip', 'icon-sm'), String(task.ekSayisi)));
     if (task.yorumSayisi) items.push(el('span', { class: 'indicator', title: `${task.yorumSayisi} yorum` }, icon('message', 'icon-sm'), String(task.yorumSayisi)));
+    // The signed-in user's own pending reminders; hovering lists them.
+    const reminders = reminderTooltip(task.id);
+    if (reminders) items.push(el('span', { class: 'indicator indicator-reminder', title: reminders }, icon('bell', 'icon-sm'), String(upcomingReminders(task.id).length)));
     return items;
   }
 
@@ -952,7 +957,7 @@
       draggable: true,
       tabIndex: 0,
       title: 'Detayı açmak için tıklayın, durumunu değiştirmek için sürükleyin. Sahip, öncelik, ortam, tarih, alan ve isim üzerlerine tıklanarak değiştirilebilir.',
-      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${task.ortam !== DEFAULT_ORTAM ? `, ortam ${task.ortam}` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}`,
+      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${task.ortam !== DEFAULT_ORTAM ? `, ortam ${task.ortam}` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}${upcomingReminders(task.id).length ? ', hatırlatıcınız var' : ''}`,
       dataset: { id: task.id },
       onclick: () => openTaskDialog(task),
       onkeydown: (e) => {
@@ -1350,8 +1355,10 @@
     loadAttachments(task);
     loadComments(task);
     loadTaskTime(task);
+    renderTaskReminders();
     $('#task-dialog').showModal();
     form.elements.gorev.focus();
+    if (task) refreshMyReminders();
   }
 
   function showGorevError(show) {
@@ -3798,16 +3805,32 @@
   }
 
   // ---------- Reminders ----------
-  // "Hatırlatıcı Ekle" in the task menu: the user picks a date and time and the API mails them (only
-  // them) about the task then. The dialog also lists their pending reminders for the task.
+  // "Hatırlatıcı Ekle" (task menu and task details): the user picks a date and time and the API mails
+  // them (only them) about the task then. Their pending reminders are cached in myReminders, refreshed
+  // with the sync poll, and shown as a bell on cards/rows and in the task details.
 
   const REMINDER_NOTE_MAX = 200;
   const REMINDER_MAX_DAYS = 365;
-  const rem = { taskId: null, busy: false, token: 0 };
+  const rem = { taskId: null, busy: false };
 
   const pad2 = (n) => String(n).padStart(2, '0');
   const localIso = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-  const reminderWhen = (at) => new Date(at).toLocaleString('tr-TR', { dateStyle: 'full', timeStyle: 'short' });
+  const remindersOn = () => !!remindersUrl && !!currentUser;
+
+  function reminderWhen(at) {
+    return new Date(at).toLocaleString('tr-TR', { dateStyle: 'full', timeStyle: 'short' });
+  }
+
+  function upcomingReminders(taskId) {
+    return (myReminders.byTask.get(taskId) || []).filter((r) => Date.parse(r.zaman) > Date.now());
+  }
+
+  // Hover text of the bell icon ('' = no icon).
+  function reminderTooltip(taskId) {
+    const list = upcomingReminders(taskId);
+    if (!list.length) return '';
+    return [`Hatırlatıcılarınız (${list.length}):`, ...list.map((r) => `• ${reminderWhen(r.zaman)}${r.not ? ` – ${r.not}` : ''}`)].join('\n');
+  }
 
   async function reminderRequest(method, path, body) {
     let res;
@@ -3823,6 +3846,100 @@
     // The router's own 404: the API hasn't been updated with reminders yet.
     if (res.status === 404 && (!message || message === 'Not found')) throw new Error('Hatırlatıcı servisi henüz kullanılamıyor.');
     throw new Error(message || `İstek tamamlanamadı (${res.status}).`);
+  }
+
+  function setReminderCache(list) {
+    const byTask = new Map();
+    for (const r of [...list].sort((a, b) => Date.parse(a.zaman) - Date.parse(b.zaman))) {
+      if (!byTask.has(r.gorevId)) byTask.set(r.gorevId, []);
+      byTask.get(r.gorevId).push(r);
+    }
+    myReminders.byTask = byTask;
+  }
+
+  const cachedReminders = () => [...myReminders.byTask.values()].flat();
+
+  // Loads the user's pending reminders. A call during a load makes it load once more afterwards.
+  function refreshMyReminders() {
+    if (!remindersOn()) return Promise.resolve();
+    myReminders.again = true;
+    if (!myReminders.loading) {
+      myReminders.loading = (async () => {
+        while (myReminders.again) {
+          myReminders.again = false;
+          try {
+            const res = await reminderRequest('GET', '');
+            setReminderCache((Array.isArray(res.reminders) ? res.reminders : [])
+              .filter((r) => r && typeof r.id === 'string' && typeof r.gorevId === 'string' && !Number.isNaN(Date.parse(r.zaman))));
+            myReminders.loaded = true;
+            myReminders.error = '';
+          } catch (err) {
+            myReminders.error = err.message;
+          }
+          remindersChanged();
+        }
+      })().finally(() => { myReminders.loading = null; });
+    }
+    return myReminders.loading;
+  }
+
+  function remindersChanged() {
+    renderReminderDialogList();
+    renderTaskReminders();
+    refreshReminderIndicators();
+  }
+
+  // Redraws only the bell icons that changed, in place, so the board keeps its order and focus.
+  // While the user is editing, it waits for the next refresh (or a full render picks them up).
+  function refreshReminderIndicators() {
+    const taskOf = (id) => data.tasks.find((t) => t.id === id);
+    const bellOf = (node) => { const b = node.querySelector('.indicator-reminder'); return b ? b.title : ''; };
+    const changed = [...document.querySelectorAll('#task-body tr[data-id], #board-view .card[data-id]')]
+      .filter((node) => { const task = taskOf(node.dataset.id); return task && bellOf(node) !== reminderTooltip(task.id); });
+    if (!changed.length || (cloud && isEditing())) return;
+    for (const node of changed) {
+      const task = taskOf(node.dataset.id);
+      if (node.matches('tr')) {
+        node.querySelector('.row-indicators').replaceChildren(...buildIndicators(task));
+        continue;
+      }
+      const active = document.activeElement;
+      const field = node.contains(active) ? (active.dataset.field || '') : null;
+      const card = buildCard(task);
+      node.replaceWith(card);
+      if (field !== null) ((field && card.querySelector(`.card-field[data-field="${field}"]`)) || card).focus({ preventScroll: true });
+    }
+  }
+
+  function reminderItem(r) {
+    return el('li', { class: 'attach-item reminder-item' },
+      el('span', { class: 'attach-icon' }, icon('bell')),
+      el('span', { class: 'attach-info' },
+        el('span', { class: 'reminder-when', textContent: reminderWhen(r.zaman) }),
+        r.not ? el('span', { class: 'attach-meta', textContent: r.not, title: r.not }) : null),
+      iconButton('trash', 'Hatırlatıcıyı sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', onclick: () => deleteReminder(r) }));
+  }
+
+  function renderReminderDialogList() {
+    if (!$('#reminder-dialog').open || !rem.taskId) return;
+    const list = upcomingReminders(rem.taskId);
+    $('#reminder-existing').hidden = !list.length;
+    $('#reminder-list').replaceChildren(...list.map(reminderItem));
+  }
+
+  // Task details: the user's reminders for the open task (not for a new, unsaved one).
+  function renderTaskReminders() {
+    const field = $('#task-reminder-field');
+    const task = editingTask;
+    field.hidden = !remindersOn() || !task;
+    if (field.hidden) return;
+    const list = upcomingReminders(task.id);
+    $('#task-reminder-list').replaceChildren(...list.map(reminderItem));
+    const note = $('#task-reminder-note');
+    if (myReminders.error) note.textContent = `Hatırlatıcılar yüklenemedi: ${myReminders.error}`;
+    else if (!myReminders.loaded) note.textContent = 'Yükleniyor…';
+    else note.textContent = list.length ? '' : 'Bu görev için hatırlatıcınız yok.';
+    note.hidden = !note.textContent;
   }
 
   function setReminderError(text) {
@@ -3865,7 +3982,7 @@
   }
 
   function openReminderDialog(task) {
-    if (!remindersUrl || !currentUser) return;
+    if (!remindersOn()) return;
     rem.taskId = task.id;
     $('#reminder-dialog-subtitle').textContent = `${task.no ? `#${task.no} · ` : ''}${task.gorev || '(İsimsiz görev)'}`;
     const date = $('#reminder-date');
@@ -3877,45 +3994,31 @@
     $('#reminder-note').value = '';
     updateReminderCounter();
     $('#reminder-hint').textContent = `Hatırlatma, seçtiğiniz zamanda ${currentUser.email} adresinize mail olarak gönderilir.`;
-    $('#reminder-existing').hidden = true;
-    $('#reminder-list').replaceChildren();
     setReminderError('');
     setReminderBusy(false);
     $('#reminder-dialog').showModal();
+    renderReminderDialogList();
     date.focus();
-    loadReminders();
+    refreshMyReminders().then(() => {
+      if (myReminders.error && $('#reminder-dialog').open && rem.taskId === task.id) setReminderError(`Mevcut hatırlatıcılar yüklenemedi: ${myReminders.error}`);
+    });
   }
 
-  async function loadReminders() {
-    const token = ++rem.token;
-    let items;
-    try {
-      items = (await reminderRequest('GET', `?task=${encodeURIComponent(rem.taskId)}`)).reminders;
-    } catch (err) {
-      if (token === rem.token) setReminderError(`Mevcut hatırlatıcılar yüklenemedi: ${err.message}`);
-      return;
-    }
-    if (token !== rem.token) return;
-    const list = Array.isArray(items) ? items : [];
-    $('#reminder-existing').hidden = !list.length;
-    $('#reminder-list').replaceChildren(...list.map((r) => el('li', { class: 'attach-item reminder-item' },
-      el('span', { class: 'attach-icon' }, icon('bell')),
-      el('span', { class: 'attach-info' },
-        el('span', { class: 'reminder-when', textContent: reminderWhen(r.zaman) }),
-        r.not ? el('span', { class: 'attach-meta', textContent: r.not, title: r.not }) : null),
-      iconButton('trash', 'Hatırlatıcıyı sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', onclick: () => deleteReminder(r) }))));
-  }
-
+  // From the reminder dialog, or from the task details when it isn't open.
   async function deleteReminder(r) {
     if (rem.busy || !confirm(`${reminderWhen(r.zaman)} hatırlatıcısı silinsin mi?`)) return;
-    setReminderError('');
+    const inDialog = $('#reminder-dialog').open;
+    if (inDialog) setReminderError('');
     try {
       await reminderRequest('DELETE', `/${encodeURIComponent(r.id)}`);
+      setReminderCache(cachedReminders().filter((x) => x.id !== r.id));
+      remindersChanged();
       toast('Hatırlatıcı silindi.');
     } catch (err) {
-      setReminderError(err.message);
+      if (inDialog) setReminderError(err.message);
+      else alert(`Hatırlatıcı silinemedi: ${err.message}`);
     }
-    if ($('#reminder-dialog').open) loadReminders();
+    refreshMyReminders();
   }
 
   async function saveReminder() {
@@ -3935,8 +4038,9 @@
     if (at.getTime() > Date.now() + REMINDER_MAX_DAYS * 86400000) { setReminderError('Hatırlatıcı en fazla 1 yıl sonrası için kurulabilir.'); $('#reminder-date').focus(); return; }
     const note = $('#reminder-note').value.trim().slice(0, REMINDER_NOTE_MAX);
     setReminderBusy(true);
+    let res;
     try {
-      await reminderRequest('POST', '', { task: task.id, zaman: at.toISOString(), ...(note ? { not: note } : {}) });
+      res = await reminderRequest('POST', '', { task: task.id, zaman: at.toISOString(), ...(note ? { not: note } : {}) });
     } catch (err) {
       setReminderBusy(false);
       setReminderError(err.message);
@@ -3944,7 +4048,12 @@
     }
     setReminderBusy(false);
     $('#reminder-dialog').close();
+    if (res.reminder && typeof res.reminder.id === 'string') {
+      setReminderCache([...cachedReminders().filter((x) => x.id !== res.reminder.id), res.reminder]);
+      remindersChanged();
+    }
     toast(`Hatırlatıcı kuruldu: ${reminderWhen(at)}`);
+    refreshMyReminders();
   }
 
   function setupReminderDialog() {
@@ -3952,11 +4061,15 @@
     $('#reminder-form').addEventListener('submit', (e) => { e.preventDefault(); saveReminder(); });
     dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { if (!rem.busy) dlg.close(); }));
     dlg.addEventListener('cancel', (e) => { if (rem.busy) e.preventDefault(); });
-    dlg.addEventListener('close', () => { rem.token += 1; });
     dlg.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => setReminderAt(quickReminderTime(b.dataset.quick))));
     $('#reminder-note').addEventListener('input', updateReminderCounter);
     $('#reminder-date').addEventListener('input', () => setReminderError(''));
     $('#reminder-time').addEventListener('input', () => setReminderError(''));
+    $('#btn-task-reminder').addEventListener('click', () => { if (editingTask) openReminderDialog(editingTask); });
+    // Bells that changed while a dialog was open are drawn once focus is back on the board/list.
+    const later = () => setTimeout(refreshReminderIndicators, 0);
+    dlg.addEventListener('close', later);
+    $('#task-dialog').addEventListener('close', later);
   }
 
   // ---------- Deep link (?gorev=No) ----------
@@ -3997,6 +4110,9 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync({ pull: true }); });
     document.addEventListener('focusout', () => setTimeout(() => { if (cloud.renderPending) renderWhenIdle(); }, 0));
     $('#task-dialog').addEventListener('close', () => { if (cloud.renderPending) renderWhenIdle(); });
+    // The user's reminders (bell icons) follow the same polling.
+    refreshMyReminders();
+    setInterval(() => { if (document.visibilityState === 'visible') refreshMyReminders(); }, POLL_MS);
     window.addEventListener('beforeunload', (e) => {
       if (!leaving && hasPendingChanges()) { e.preventDefault(); e.returnValue = ''; }
     });
