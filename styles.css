@@ -1982,6 +1982,9 @@ button.ts-task:hover .ts-task-title { color: var(--color-primary); text-decorati
 .reminder-existing { margin-top: var(--space-4); }
 .reminder-when { font-weight: 600; }
 .reminder-item .attach-icon { width: 28px; height: 28px; }
+.indicator-reminder { color: var(--color-primary); cursor: help; }
+.task-reminders .reminder-list { margin-top: 0; }
+.task-reminders .field-hint { margin: 0; }
 
 /* Task details: time spent */
 .task-time-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }

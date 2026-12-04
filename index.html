@@ -397,6 +397,14 @@
               </div>
               <ul id="task-time-people" class="task-time-people"></ul>
             </div>
+            <div class="field task-reminders" id="task-reminder-field" hidden>
+              <div class="task-time-head">
+                <span class="field-label">Hatırlatıcılarım</span>
+                <button type="button" id="btn-task-reminder" class="btn btn-sm"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-bell"/></svg>Hatırlatıcı ekle</button>
+              </div>
+              <ul id="task-reminder-list" class="attach-list reminder-list"></ul>
+              <p id="task-reminder-note" class="field-hint" hidden></p>
+            </div>
             <label class="field" id="task-created-field"><span class="field-label">Oluşturma Tarihi</span><input type="text" id="task-created" class="input" readonly title="Görev oluşturulduğunda otomatik kaydedilir"></label>
             <label class="field" id="task-created-by-field" hidden><span class="field-label">Oluşturan</span><input type="text" id="task-created-by" class="input" readonly title="Görevi oluşturan kullanıcı"></label>
           </aside>
