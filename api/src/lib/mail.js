@@ -17,6 +17,10 @@ class MailError extends Error {
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fullName = (u) => [u.ad, u.soyad].filter(Boolean).join(' ') || u.kullaniciAdi || u.email;
 const formatDate = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('.') : '');
+const formatDateTime = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'short' });
+};
 
 // "endpoint=https://x.communication.azure.com/;accesskey=..."
 function parseAcs(conn) {
@@ -293,4 +297,43 @@ ${button(link, 'Yorumu görüntüle')}`, note);
   return { subject, html, text };
 }
 
-module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildOverdueMail, buildCommentMail, acsHeaders, uuidFrom, fullName, MailError };
+// reminder: { zaman, not? }; user: who set it (the recipient); owner: the task's Sahip as a user, if any.
+function buildReminderMail({ reminder, task, user, owner, link, redirected }) {
+  const no = task.no ? `#${task.no}` : '';
+  const title = `${no ? `${no} ` : ''}${String(task.gorev || '').trim() || '(İsimsiz görev)'}`;
+  const subject = `Hatırlatma: ${title}`.slice(0, 250);
+  const name = user.ad || fullName(user);
+  const when = formatDateTime(reminder.zaman);
+  const intro = `${when ? `${when} için ` : ''}kurduğunuz hatırlatma zamanı geldi.`;
+  const note = String(reminder.not || '').trim();
+  const rows = [
+    ['Görev', title],
+    ['Alan', task.alan || '—'],
+    ['Sahip', owner ? fullName(owner) : (task.sahip || 'Atanmamış')],
+    ['Durum', task.durum || '—'],
+    ['Öncelik', task.oncelik === undefined ? 'Orta' : (task.oncelik || 'Belirtilmemiş')],
+    ['Tamamlanma Tarihi', formatDate(task.tamamlanmaTarihi) || '—'],
+  ];
+  const testNote = redirected
+    ? `<p style="margin:0 0 16px;padding:10px 12px;background:#fff8e6;border:1px solid #f5d48a;border-radius:6px;font-size:13px;color:#7a5200">Test modu: bu mail asıl alıcı ${esc(fullName(user))} &lt;${esc(user.email)}&gt; yerine size yönlendirildi.</p>`
+    : '';
+  const html = layout(`<p style="margin:0 0 8px;font-size:15px">Merhaba ${esc(name)},</p>
+<p style="margin:0 0 16px;font-size:15px">${esc(intro)}</p>
+${note ? `<div style="margin:0 0 16px;padding:12px 14px;background:#f5f6f8;border-left:3px solid #1d6ff2;border-radius:6px"><p style="margin:0 0 6px;font-size:12px;color:#6b7280">Notunuz</p><p style="margin:0;font-size:14px;line-height:1.5">${esc(note).replace(/\r?\n/g, '<br>')}</p></div>` : ''}
+<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:8px 0;color:#6b7280;width:160px;vertical-align:top;border-top:1px solid #f0f1f3">${esc(k)}</td><td style="padding:8px 0;font-weight:600;border-top:1px solid #f0f1f3">${esc(v)}</td></tr>`).join('')}</table>
+${button(link, 'Görevi aç')}`, testNote);
+  const text = [
+    redirected ? `[Test modu: asıl alıcı ${fullName(user)} <${user.email}>]\n` : '',
+    `Merhaba ${name},`,
+    '',
+    intro,
+    ...(note ? ['', `Notunuz: ${note}`] : []),
+    '',
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    '',
+    `Görevi aç: ${link}`,
+  ].join('\n');
+  return { subject, html, text };
+}
+
+module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildOverdueMail, buildCommentMail, buildReminderMail, acsHeaders, uuidFrom, fullName, MailError };

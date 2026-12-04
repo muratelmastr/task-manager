@@ -12,6 +12,7 @@ Ekip görevlerini Excel yerine tarayıcıda takip etmek için tek sayfalık, kur
   - **Sağ tık menüsü:** Listede satıra, Board'da karta **sağ tıklayınca** (veya odaktayken Shift+F10 / Menü tuşu) görev menüsü açılır (Görev metin kutusunda tarayıcının kendi kopyala/yapıştır menüsü kalır):
     - **Kopya Oluştur:** Görevin bire bir kopyasını oluşturur ve detayını açar: Görev, Alan, Durum, Öncelik, Ortam, Tamamlanma Tarihi, açıklama, ekler ve yorumlar kopyalanır; **Sahip boş** bırakılır. Kopya yeni bir numara alır, "Oluşturan" kopyayı oluşturan kişidir; tamamlanmış bir görevin kopyası ilk açık durumla açılır. Ekler ve yorumlar arka planda kopyalanır; sunucu kuralları gereği kopyadaki eklerin yükleyeni ve yorumların yazanı kopyayı oluşturan kişi olur (yorum metni ve tarihi korunur), kopyalanan yorumlar için mail gitmez. Zaman girişleri kopyalanmaz.
     - **Zaman Gir:** Görevi açmadan zaman girişi penceresini o görev seçili olarak açar (yalnızca kullanıcı girişli modda; 30 günden önce tamamlanan görevlerde pasiftir).
+    - **Hatırlatıcı Ekle:** Seçtiğiniz **tarih ve saatte** bu görevle ilgili size (yalnızca size, hesabınızın e-posta adresine) bir hatırlatma maili gönderilir. Pencerede tarih ve saat seçilir (hızlı seçim: *1 saat sonra*, *Yarın 09:00*, *Pazartesi 09:00*) ve isteğe bağlı en fazla 200 karakterlik bir **not** yazılabilir; zaman gelecekte ve en fazla 1 yıl sonrası olmalıdır. Aynı pencerede o görevdeki bekleyen hatırlatıcılarınız listelenir ve silinebilir; başkalarının hatırlatıcıları görünmez. Ayrıntılar: [Hatırlatıcılar](#hatırlatıcılar).
     - **Sil:** Satırdaki 🗑 düğmesiyle aynıdır (onay sorulur; tamamlanan ve zaman girişi olan görevler silinemez).
     - **Yeni Görev:** Board'da bir sütunun boş (gri) alanına sağ tıklayınca açılır; yeni görev penceresi Durum o sütunun durumu seçili olarak gelir.
   - **Rapor:** Seçili dönemde kimin kaç görev üzerinde çalıştığını, kaçını kapattığını ve kaçının devam ettiğini özetler. Dönem (Bu ay – varsayılan, Geçen ay, Bu hafta, Son 30 gün, Özel aralık), kişi (Sahip, "(Atanmamış)" dahil) ve alan filtreleri; **Çalışılan / Kapatılan / Devam eden / Yeni açılan / Geciken** özet kartları; **kişi** ve **alan** bazında aynı sayılar ve kapanma oranı çubuğu; **kişi × alan** tablosu (`kapatılan / çalışılan`) ve **Excel'e Aktar** (Görevler – dönemdeki görevler, dönem sonundaki durumu ve tarihleriyle –, Kişi, Alan, Kişi x Alan sayfaları). Tüm modlarda çalışır.
@@ -121,13 +122,16 @@ Azure Function App  task-manager-notify-wf3n2h
    ├─ /api/auth/*             giriş, oturum yenileme, şifre belirleme
    ├─ /api/assignment-notify  atama maili
    ├─ /api/comment-notify     yorum maili (etiketlenenler + görev sahibi)
+   ├─ /api/reminders          kişisel görev hatırlatıcıları (listele / ekle / sil)
    ├─ overdueDigest           her gün 10:00 (TR) gecikme maili
+   ├─ taskReminders           her dakika, zamanı gelen hatırlatıcıların maili
    └─ dailyBackup             her gece 01:30 (UTC) yedek
    ▼
 Depolama hesabı  taskmgrdatawf3n2h
    ├─ data/db.json            tüm veriler (ekler hariç) – eşzamanlı yazmalar ETag ile korunur
    ├─ data/auth.json          şifre özetleri (scrypt), oturum sürümleri, şifre belirleme bağlantıları
    ├─ data/jobs.json          gecikme maili kayıtları (kime hangi gün gönderildi)
+   ├─ data/reminders.json     bekleyen hatırlatıcılar (gönderilince silinir)
    ├─ data/files/<görev>/<dosya>/<parça>   ek parçaları
    └─ backups/                günlük db/auth kopyaları (30 gün saklanır)
 ```
@@ -239,6 +243,14 @@ $env:SMTP_USER='…'; $env:SMTP_PASS='…'; $env:MAIL_FROM='…'
 node tools/overdue.js --to kisi@logosoft.com.tr        # yalnızca bu kişinin mailini şimdi gönderir
 $env:MAIL_REDIRECT_TO='murate@logosoft.com.tr'         # (ek olarak) maili kişi yerine bu adrese gönderir – önizleme
 ```
+
+### Hatırlatıcılar
+
+Görev sağ tık menüsündeki **Hatırlatıcı Ekle** ile kurulan hatırlatıcılar `data/reminders.json`'da tutulur (`db.json`'dan ayrı; böylece dakikalık zamanlayıcı yalnızca bu küçük dosyayı okur). Uygulama `/api/reminders` uç noktasını kullanır: herkes yalnızca **kendi** hatırlatıcılarını görür, ekler ve siler.
+
+- **Gönderim:** `taskReminders` zamanlayıcısı **her dakika** çalışır; zamanı gelen hatırlatıcının maili kurulan kişiye gider (hafta sonu dahil). Konu `Hatırlatma: #No Görev adı`; mailde not, görevin Alan, Sahip, Durum, Öncelik ve Tamamlanma Tarihi ile **Görevi aç** bağlantısı yer alır. Görev tamamlanmış olsa da mail gider (durum mailde yazar). `MAIL_REDIRECT_TO` doluysa bu mailler de o adrese gider.
+- **Sonrası:** Gönderilen hatırlatıcı silinir. Gönderim başarısız olursa 1, 5, 10, 15, 30 ve 60'ar dakika arayla yeniden denenir; 24 saat içinde gönderilemezse silinir. Görev veya kullanıcı silinmişse hatırlatıcı mail gönderilmeden silinir.
+- **Sınırlar:** Zaman gelecekte ve en fazla 1 yıl sonrası olmalı; not en fazla 200 karakter; kişi başına en fazla 100 bekleyen hatırlatıcı. Saat tarayıcının saat dilimine göre seçilir, mailde İstanbul saatiyle yazılır.
 
 ## Yerel kullanım
 

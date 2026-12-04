@@ -23,6 +23,8 @@
   // Task comments live in the Azure API (they need its comment-notify mail function).
   const commentsEnabled = !!auth && !!config.apiUrl;
   const commentNotifyUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/comment-notify` : '';
+  // Task reminders are stored and mailed by the Azure API.
+  const remindersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/reminders` : '';
   const COMMENT_NOTIFY_KEY = 'taskManager.commentNotifyPending';
   const MAX_COMMENT = 600;
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -3355,7 +3357,7 @@
 
   const isEditing = () => {
     const a = document.activeElement;
-    return !!(a && a.closest && ((a.closest('#task-body, #board-view, #settings-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#ts-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
+    return !!(a && a.closest && ((a.closest('#task-body, #board-view, #settings-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#ts-dialog').open || $('#reminder-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
   };
 
   function renderWhenIdle() {
@@ -3680,16 +3682,18 @@
     setPendingNotify(p);
   }
 
-  async function postJson(url, body, force = false) {
+  async function apiFetch(method, url, body, force = false) {
     const token = await auth.getToken(force);
     const res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      method,
+      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (res.status === 401 && !force) return postJson(url, body, true);
+    if (res.status === 401 && !force) return apiFetch(method, url, body, true);
     return res;
   }
+
+  const postJson = (url, body) => apiFetch('POST', url, body);
 
   const postNotify = (id) => postJson(notifyUrl, { task: id });
 
@@ -3791,6 +3795,168 @@
     }
     // Comments posted while the requests above were running.
     if (pendingCommentNotify().some((x) => !(x.after > Date.now()))) sendCommentMails();
+  }
+
+  // ---------- Reminders ----------
+  // "Hatırlatıcı Ekle" in the task menu: the user picks a date and time and the API mails them (only
+  // them) about the task then. The dialog also lists their pending reminders for the task.
+
+  const REMINDER_NOTE_MAX = 200;
+  const REMINDER_MAX_DAYS = 365;
+  const rem = { taskId: null, busy: false, token: 0 };
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const localIso = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const reminderWhen = (at) => new Date(at).toLocaleString('tr-TR', { dateStyle: 'full', timeStyle: 'short' });
+
+  async function reminderRequest(method, path, body) {
+    let res;
+    try {
+      res = await apiFetch(method, `${remindersUrl}${path}`, body);
+    } catch (err) {
+      throw new Error(err instanceof TypeError ? 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.' : err.message);
+    }
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* empty or not JSON */ }
+    if (res.ok) return json || {};
+    const message = json && typeof json.error === 'string' ? json.error : '';
+    // The router's own 404: the API hasn't been updated with reminders yet.
+    if (res.status === 404 && (!message || message === 'Not found')) throw new Error('Hatırlatıcı servisi henüz kullanılamıyor.');
+    throw new Error(message || `İstek tamamlanamadı (${res.status}).`);
+  }
+
+  function setReminderError(text) {
+    const box = $('#reminder-error');
+    box.hidden = !text;
+    box.textContent = text || '';
+  }
+
+  function setReminderBusy(busy) {
+    rem.busy = busy;
+    const submit = $('#reminder-form').querySelector('button[type=submit]');
+    submit.disabled = busy;
+    submit.querySelector('.spinner').hidden = !busy;
+    submit.querySelector('.submit-label').textContent = busy ? 'Kaydediliyor…' : 'Kaydet';
+  }
+
+  // kind: hour (an hour from now, rounded up to 5 minutes) | tomorrow | monday (next Monday), 09:00.
+  function quickReminderTime(kind) {
+    const now = new Date();
+    if (kind === 'hour') {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
+      d.setMinutes(Math.ceil((d.getMinutes() + 60) / 5) * 5);
+      return d;
+    }
+    const days = kind === 'monday' ? ((8 - now.getDay()) % 7 || 7) : 1;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9, 0);
+  }
+
+  function setReminderAt(d) {
+    $('#reminder-date').value = localIso(d);
+    $('#reminder-time').value = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    setReminderError('');
+  }
+
+  function updateReminderCounter() {
+    const n = $('#reminder-note').value.length;
+    const c = $('#reminder-note-count');
+    c.textContent = `${n}/${REMINDER_NOTE_MAX}`;
+    c.classList.toggle('is-limit', n >= REMINDER_NOTE_MAX);
+  }
+
+  function openReminderDialog(task) {
+    if (!remindersUrl || !currentUser) return;
+    rem.taskId = task.id;
+    $('#reminder-dialog-subtitle').textContent = `${task.no ? `#${task.no} · ` : ''}${task.gorev || '(İsimsiz görev)'}`;
+    const date = $('#reminder-date');
+    const max = new Date();
+    max.setDate(max.getDate() + REMINDER_MAX_DAYS);
+    date.min = todayIso();
+    date.max = localIso(max);
+    setReminderAt(quickReminderTime('tomorrow'));
+    $('#reminder-note').value = '';
+    updateReminderCounter();
+    $('#reminder-hint').textContent = `Hatırlatma, seçtiğiniz zamanda ${currentUser.email} adresinize mail olarak gönderilir.`;
+    $('#reminder-existing').hidden = true;
+    $('#reminder-list').replaceChildren();
+    setReminderError('');
+    setReminderBusy(false);
+    $('#reminder-dialog').showModal();
+    date.focus();
+    loadReminders();
+  }
+
+  async function loadReminders() {
+    const token = ++rem.token;
+    let items;
+    try {
+      items = (await reminderRequest('GET', `?task=${encodeURIComponent(rem.taskId)}`)).reminders;
+    } catch (err) {
+      if (token === rem.token) setReminderError(`Mevcut hatırlatıcılar yüklenemedi: ${err.message}`);
+      return;
+    }
+    if (token !== rem.token) return;
+    const list = Array.isArray(items) ? items : [];
+    $('#reminder-existing').hidden = !list.length;
+    $('#reminder-list').replaceChildren(...list.map((r) => el('li', { class: 'attach-item reminder-item' },
+      el('span', { class: 'attach-icon' }, icon('bell')),
+      el('span', { class: 'attach-info' },
+        el('span', { class: 'reminder-when', textContent: reminderWhen(r.zaman) }),
+        r.not ? el('span', { class: 'attach-meta', textContent: r.not, title: r.not }) : null),
+      iconButton('trash', 'Hatırlatıcıyı sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', onclick: () => deleteReminder(r) }))));
+  }
+
+  async function deleteReminder(r) {
+    if (rem.busy || !confirm(`${reminderWhen(r.zaman)} hatırlatıcısı silinsin mi?`)) return;
+    setReminderError('');
+    try {
+      await reminderRequest('DELETE', `/${encodeURIComponent(r.id)}`);
+      toast('Hatırlatıcı silindi.');
+    } catch (err) {
+      setReminderError(err.message);
+    }
+    if ($('#reminder-dialog').open) loadReminders();
+  }
+
+  async function saveReminder() {
+    if (rem.busy) return;
+    setReminderError('');
+    const task = data.tasks.find((t) => t.id === rem.taskId);
+    if (!task) { setReminderError('Görev bulunamadı; silinmiş olabilir.'); return; }
+    if (cloud && !cloud.remote.tasks[task.id]) { setReminderError('Görev henüz kaydedilmedi. Birkaç saniye sonra tekrar deneyin.'); return; }
+    const date = $('#reminder-date').value;
+    const time = $('#reminder-time').value;
+    if (!isIsoDate(date)) { setReminderError('Geçerli bir tarih seçin.'); $('#reminder-date').focus(); return; }
+    if (!/^\d{2}:\d{2}/.test(time)) { setReminderError('Geçerli bir saat seçin.'); $('#reminder-time').focus(); return; }
+    const [y, m, d] = date.split('-').map(Number);
+    const [hh, mm] = time.split(':').map(Number);
+    const at = new Date(y, m - 1, d, hh, mm);
+    if (at.getTime() <= Date.now()) { setReminderError('Hatırlatma zamanı gelecekte olmalı.'); $('#reminder-time').focus(); return; }
+    if (at.getTime() > Date.now() + REMINDER_MAX_DAYS * 86400000) { setReminderError('Hatırlatıcı en fazla 1 yıl sonrası için kurulabilir.'); $('#reminder-date').focus(); return; }
+    const note = $('#reminder-note').value.trim().slice(0, REMINDER_NOTE_MAX);
+    setReminderBusy(true);
+    try {
+      await reminderRequest('POST', '', { task: task.id, zaman: at.toISOString(), ...(note ? { not: note } : {}) });
+    } catch (err) {
+      setReminderBusy(false);
+      setReminderError(err.message);
+      return;
+    }
+    setReminderBusy(false);
+    $('#reminder-dialog').close();
+    toast(`Hatırlatıcı kuruldu: ${reminderWhen(at)}`);
+  }
+
+  function setupReminderDialog() {
+    const dlg = $('#reminder-dialog');
+    $('#reminder-form').addEventListener('submit', (e) => { e.preventDefault(); saveReminder(); });
+    dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { if (!rem.busy) dlg.close(); }));
+    dlg.addEventListener('cancel', (e) => { if (rem.busy) e.preventDefault(); });
+    dlg.addEventListener('close', () => { rem.token += 1; });
+    dlg.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => setReminderAt(quickReminderTime(b.dataset.quick))));
+    $('#reminder-note').addEventListener('input', updateReminderCounter);
+    $('#reminder-date').addEventListener('input', () => setReminderError(''));
+    $('#reminder-time').addEventListener('input', () => setReminderError(''));
   }
 
   // ---------- Deep link (?gorev=No) ----------
@@ -4048,6 +4214,8 @@
       time.disabled = !timesheet.isSelectable(task);
       time.title = time.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : '';
     }
+    // Reminders are mailed by the Azure API to the signed-in team member.
+    $('#ctx-reminder').hidden = !task || !remindersUrl || !currentUser;
     Object.assign(taskMenu, { taskId: task ? task.id : null, status, anchor, returnFocus: document.activeElement, anchorTop: anchor.getBoundingClientRect().top });
     anchor.classList.add('is-context');
     menu.hidden = false;
@@ -4112,6 +4280,12 @@
       // Restore focus first so the time dialog hands it back to the card/row when it closes.
       closeTaskMenu(true);
       if (task && timesheet) timesheet.openEntry({ taskId: task.id });
+    });
+    $('#ctx-reminder').addEventListener('click', () => {
+      const task = data.tasks.find((t) => t.id === taskMenu.taskId);
+      // Restore focus first so the dialog hands it back to the card/row when it closes.
+      closeTaskMenu(true);
+      if (task) openReminderDialog(task);
     });
     $('#ctx-new').addEventListener('click', () => {
       const { status } = taskMenu;
@@ -4476,6 +4650,7 @@
     setupMenu('#data-menu', '#btn-data-menu', '#data-menu-list');
     setupMenu('#user-menu', '#btn-user-menu', '#user-menu-list');
     setupTaskContextMenu();
+    setupReminderDialog();
     setupCardPicker();
     $('#btn-logout').addEventListener('click', logout);
     $('#btn-change-password').addEventListener('click', changePassword);

@@ -62,6 +62,7 @@
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M5.5 8h1.5M5.5 11h1.5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
@@ -427,11 +428,57 @@
     <button type="button" role="menuitem" id="ctx-new" class="menu-item" tabindex="-1" data-scope="column" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Yeni Görev</button>
     <button type="button" role="menuitem" id="ctx-duplicate" class="menu-item" tabindex="-1" data-scope="task"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Kopya Oluştur</button>
         <button type="button" role="menuitem" id="ctx-time" class="menu-item" tabindex="-1" data-scope="task"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>Zaman Gir</button>
+    <button type="button" role="menuitem" id="ctx-reminder" class="menu-item" tabindex="-1" data-scope="task" hidden><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>Hatırlatıcı Ekle</button>
     <div class="menu-separator" role="separator" data-scope="task"></div>
     <button type="button" role="menuitem" id="ctx-delete" class="menu-item menu-item-danger" tabindex="-1" data-scope="task"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Sil</button>
   </div>
 
   <div id="card-picker" class="menu-list context-menu card-picker" role="listbox" aria-label="Seçenekler" hidden></div>
+
+  <dialog id="reminder-dialog" class="modal" aria-labelledby="reminder-dialog-title">
+    <form id="reminder-form" novalidate>
+      <div class="dialog-header">
+        <div class="dialog-heading">
+          <h2 id="reminder-dialog-title">Hatırlatıcı ekle</h2>
+          <p class="dialog-subtitle" id="reminder-dialog-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close aria-label="Kapat" title="Kapat"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="dialog-body">
+        <div class="field-grid">
+          <div class="field">
+            <label class="field-label" for="reminder-date">Tarih <span class="required" aria-hidden="true">*</span></label>
+            <input type="date" id="reminder-date" class="input">
+          </div>
+          <div class="field">
+            <label class="field-label" for="reminder-time">Saat <span class="required" aria-hidden="true">*</span></label>
+            <input type="time" id="reminder-time" class="input">
+          </div>
+        </div>
+        <div class="ts-quick reminder-quick" role="group" aria-label="Hızlı seçim">
+          <button type="button" class="chip-btn" data-quick="hour">1 saat sonra</button>
+          <button type="button" class="chip-btn" data-quick="tomorrow">Yarın 09:00</button>
+          <button type="button" class="chip-btn" data-quick="monday">Pazartesi 09:00</button>
+        </div>
+        <div class="field">
+          <label class="field-label" for="reminder-note">Not</label>
+          <textarea id="reminder-note" class="input textarea" maxlength="200" rows="2" placeholder="Hatırlatmada görmek istediğiniz not (isteğe bağlı)"></textarea>
+          <span id="reminder-note-count" class="field-hint char-count">0/200</span>
+        </div>
+        <p id="reminder-hint" class="field-hint reminder-hint"></p>
+        <section id="reminder-existing" class="reminder-existing" aria-labelledby="reminder-existing-title" hidden>
+          <h3 id="reminder-existing-title" class="field-label">Bu görevdeki hatırlatıcılarınız</h3>
+          <ul id="reminder-list" class="attach-list reminder-list"></ul>
+        </section>
+        <p id="reminder-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Vazgeç</button>
+        <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true" hidden></span><span class="submit-label">Kaydet</span></button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
