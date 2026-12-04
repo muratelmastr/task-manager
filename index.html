@@ -313,19 +313,18 @@
 
   <dialog id="task-dialog" class="modal modal-task" aria-labelledby="task-dialog-title">
     <form id="task-form">
-      <div class="dialog-header">
+      <div class="dialog-header task-dialog-header">
         <div class="dialog-heading task-heading">
-          <span id="task-no-badge" class="task-no-badge" hidden></span>
-          <h2 id="task-dialog-title">Görev</h2>
+          <h2 id="task-dialog-title" class="sr-only">Görev</h2>
+          <div class="task-title-row">
+            <span id="task-no-badge" class="task-no-badge" hidden></span>
+            <input type="text" name="gorev" class="input task-title-input" required maxlength="255" placeholder="Görev başlığı…" aria-label="Görev başlığı" aria-describedby="gorev-error" title="Düzenlemek için tıklayın">
+          </div>
+          <span id="gorev-error" class="field-error" hidden><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg>Görev açıklaması gerekli.</span>
         </div>
         <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close aria-label="Kapat" title="Kapat"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <div class="dialog-body task-body">
-        <label class="field task-title-field">
-          <span class="field-label">Görev <span class="required" aria-hidden="true">*</span></span>
-          <input type="text" name="gorev" class="input task-title-input" required maxlength="255" placeholder="Görev başlığı…" aria-describedby="gorev-error">
-          <span id="gorev-error" class="field-error" hidden><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg>Görev açıklaması gerekli.</span>
-        </label>
         <div class="task-columns">
           <div class="task-main">
             <div class="field desc-field">
