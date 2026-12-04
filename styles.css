@@ -1342,6 +1342,59 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .modal-task.is-simple .task-side { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-4); padding: 0; background: none; border: 0; }
 .task-side .field { margin-top: var(--space-3); }
 
+/* Task dialog tabs (Genel / Süre Girişleri / Yorumlar) between the title and the body */
+.modal-task.has-tabs { height: min(860px, calc(100vh - 32px)); }
+.modal-task.has-tabs #task-form { flex: 1; }
+.modal-task.has-tabs .dialog-header.task-dialog-header { padding-bottom: var(--space-1); border-bottom: 0; }
+.task-tabs {
+  display: flex;
+  flex: none;
+  margin: 0 var(--space-5);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+  scrollbar-width: none;
+}
+.task-tab {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 156px;
+  height: 46px;
+  padding: 0 var(--space-5);
+  font: inherit;
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+.task-tab::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: var(--color-primary);
+  border-radius: 4px 4px 0 0;
+  transform: scaleX(0);
+  transition: transform var(--duration) var(--ease);
+}
+.task-tab:hover { color: var(--color-text); background: var(--color-surface-muted); }
+.task-tab:focus-visible { outline-offset: -2px; }
+.task-tab[aria-selected="true"] { color: var(--color-primary); background: none; }
+.task-tab[aria-selected="true"]::after { transform: scaleX(1); }
+.task-tab .count-badge { min-width: 20px; height: 20px; padding: 0 6px; line-height: 20px; background: var(--color-surface-hover); box-shadow: none; }
+.task-tab[aria-selected="true"] .count-badge { color: var(--color-primary-hover); background: var(--color-primary-soft); }
+.task-time-panel, .task-comments-panel { padding-top: var(--space-4); }
+
 /* Rich text editor */
 .rte {
   display: flex;
@@ -1491,8 +1544,6 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .submit-label { line-height: 1; }
 
 /* Comments */
-.comments { margin-top: var(--space-5); }
-.comment-compose { margin-top: var(--space-2); }
 .mention-wrap { position: relative; }
 .comment-input { display: block; width: 100%; height: auto; min-height: 60px; padding: 8px var(--space-3); font: inherit; line-height: 1.45; resize: vertical; }
 .comment-compose-foot { display: flex; align-items: center; gap: var(--space-2); margin-top: 6px; }
@@ -2003,14 +2054,17 @@ button.ts-task:hover .ts-task-title { color: var(--color-primary); text-decorati
 .task-reminders .reminder-list { margin-top: 0; }
 .task-reminders .field-hint { margin: 0; }
 
-/* Task details: time spent */
+/* Task details: Süre Girişleri tab (the head row is shared with Hatırlatıcılarım) */
 .task-time-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.task-time-total { font-size: var(--font-lg); font-variant-numeric: tabular-nums; }
-.task-time-people { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.task-time-people:empty { display: none; }
-.task-time-people li { display: flex; align-items: center; gap: 6px; font-size: var(--font-sm); }
-.task-time-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-time-hours { font-weight: 600; font-variant-numeric: tabular-nums; }
+.task-time-panel .task-time-head { align-items: flex-start; margin-bottom: var(--space-3); }
+.ts-person-stat .stat-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-entry-table td { vertical-align: middle; }
+.ts-entry-table tbody tr:hover td { background: var(--color-surface-muted); }
+.ts-entry-table td.ts-entry-note { width: 100%; min-width: 200px; white-space: normal; overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.ts-entry-table td.ts-entry-note.ts-muted { color: var(--color-text-placeholder); }
+.ts-entry-table .ts-entry-actions { position: sticky; right: 0; width: 1%; padding-left: 0; }
+.ts-entry-table td.ts-entry-actions { background: var(--color-surface); }
+.ts-entry-table tfoot td { border-top-color: var(--color-border-strong); }
 
 /* ==========================================================================
    11. Responsive
@@ -2083,6 +2137,9 @@ button.ts-task:hover .ts-task-title { color: var(--color-primary); text-decorati
   .board { grid-auto-columns: 85vw; scroll-snap-type: x mandatory; }
 
   .modal, .modal-lg { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .modal-task.has-tabs { height: calc(100dvh - 16px); }
+  .task-tabs { margin: 0 var(--space-4); }
+  .task-tab { flex: 1 0 auto; min-width: 0; padding: 0 var(--space-3); }
   .dialog-header { padding: var(--space-4) var(--space-4) var(--space-3); }
   .dialog-body { padding: var(--space-3) var(--space-4) var(--space-4); }
   .dialog-actions { padding: var(--space-3) var(--space-4); }

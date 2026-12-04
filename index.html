@@ -324,8 +324,13 @@
         </div>
         <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close aria-label="Kapat" title="Kapat"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
+      <div class="task-tabs" id="task-tabs" role="tablist" aria-label="Görev bölümleri" hidden>
+        <button type="button" role="tab" id="task-tab-general" class="task-tab" data-tab="general" aria-controls="task-panel-general" aria-selected="true">Genel</button>
+        <button type="button" role="tab" id="task-tab-time" class="task-tab" data-tab="time" aria-controls="task-panel-time" aria-selected="false" tabindex="-1">Süre Girişleri <span id="task-time-count" class="count-badge" hidden></span></button>
+        <button type="button" role="tab" id="task-tab-comments" class="task-tab" data-tab="comments" aria-controls="task-panel-comments" aria-selected="false" tabindex="-1">Yorumlar <span id="comment-count" class="count-badge" hidden></span></button>
+      </div>
       <div class="dialog-body task-body">
-        <div class="task-columns">
+        <div class="task-columns task-panel" id="task-panel-general" role="tabpanel" aria-labelledby="task-tab-general">
           <div class="task-main">
             <div class="field desc-field">
               <span class="field-label" id="desc-label">Açıklama</span>
@@ -363,23 +368,6 @@
               <p id="attach-note" class="attach-note" hidden></p>
               <ul id="attach-list" class="attach-list"></ul>
             </section>
-            <section class="comments" id="comments" aria-labelledby="comments-title" hidden>
-              <div class="attach-head">
-                <h3 id="comments-title" class="field-label">Yorumlar <span id="comment-count" class="count-badge" hidden></span></h3>
-              </div>
-              <div class="comment-compose" id="comment-compose">
-                <div class="mention-wrap">
-                  <textarea id="comment-input" class="input comment-input" rows="2" maxlength="600" placeholder="Yorum yazın… Birini etiketlemek için @ yazın" aria-label="Yorum" aria-describedby="comment-chars"></textarea>
-                </div>
-                <div class="comment-compose-foot">
-                  <span id="comment-chars" class="comment-chars">0/600</span>
-                  <span class="comment-hint">Ctrl+Enter ile gönderin</span>
-                  <button type="button" id="btn-comment" class="btn btn-sm btn-primary" disabled>Yorum yap</button>
-                </div>
-              </div>
-              <p id="comment-note" class="attach-note" hidden></p>
-              <ul id="comment-list" class="comment-list"></ul>
-            </section>
           </div>
           <aside class="task-side" aria-label="Görev alanları">
             <label class="field" id="task-alan-field"><span class="field-label">Alan <span class="required" id="alan-required" aria-hidden="true" hidden>*</span></span><select name="alan" class="select" aria-describedby="alan-error"></select><span id="alan-error" class="field-error" hidden><svg class="icon icon-sm" aria-hidden="true"><use href="#i-alert"/></svg>Alan seçilmeden görev oluşturulamaz.</span></label>
@@ -388,14 +376,6 @@
             <label class="field"><span class="field-label">Öncelik</span><select name="oncelik" class="select"></select></label>
             <label class="field"><span class="field-label">Ortam</span><select name="ortam" class="select"></select></label>
             <label class="field"><span class="field-label">Tamamlanma Tarihi</span><input type="date" name="tamamlanmaTarihi" class="input"></label>
-            <div class="field task-time" id="task-time-field" hidden>
-              <span class="field-label">Harcanan süre</span>
-              <div class="task-time-head">
-                <strong id="task-time-total" class="task-time-total">—</strong>
-                <button type="button" id="btn-task-time" class="btn btn-sm"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-clock"/></svg>Zaman gir</button>
-              </div>
-              <ul id="task-time-people" class="task-time-people"></ul>
-            </div>
             <div class="field task-reminders" id="task-reminder-field" hidden>
               <div class="task-time-head">
                 <span class="field-label">Hatırlatıcılarım</span>
@@ -408,6 +388,27 @@
             <label class="field" id="task-created-by-field" hidden><span class="field-label">Oluşturan</span><input type="text" id="task-created-by" class="input" readonly title="Görevi oluşturan kullanıcı"></label>
           </aside>
         </div>
+        <section class="task-panel task-time-panel" id="task-panel-time" role="tabpanel" aria-labelledby="task-tab-time" hidden>
+          <div class="task-time-head">
+            <div class="ts-summary" id="task-time-summary"></div>
+            <button type="button" id="btn-task-time" class="btn btn-sm btn-primary"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-clock"/></svg>Zaman gir</button>
+          </div>
+          <div id="task-time-list" class="task-time-list"></div>
+        </section>
+        <section class="task-panel task-comments-panel" id="task-panel-comments" role="tabpanel" aria-labelledby="task-tab-comments" hidden>
+          <div class="comment-compose" id="comment-compose">
+            <div class="mention-wrap">
+              <textarea id="comment-input" class="input comment-input" rows="2" maxlength="600" placeholder="Yorum yazın… Birini etiketlemek için @ yazın" aria-label="Yorum" aria-describedby="comment-chars"></textarea>
+            </div>
+            <div class="comment-compose-foot">
+              <span id="comment-chars" class="comment-chars">0/600</span>
+              <span class="comment-hint">Ctrl+Enter ile gönderin</span>
+              <button type="button" id="btn-comment" class="btn btn-sm btn-primary" disabled>Yorum yap</button>
+            </div>
+          </div>
+          <p id="comment-note" class="attach-note" hidden></p>
+          <ul id="comment-list" class="comment-list"></ul>
+        </section>
       </div>
       <div class="dialog-actions">
         <button type="button" id="task-delete" class="btn btn-ghost btn-danger"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Sil</button>
