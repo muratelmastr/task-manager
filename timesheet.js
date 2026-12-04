@@ -31,6 +31,8 @@
   const formatHours = (h) => `${num.format(Math.round(h * 100) / 100)} sa`;
   const dayFmt = new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const dateFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const stampFmt = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+  const stampLabel = (s) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? stampFmt.format(d) : ''; };
   const weekdayFmt = new Intl.DateTimeFormat('tr-TR', { weekday: 'short' });
   const shortDay = (iso) => { const d = parseIso(iso); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${weekdayFmt.format(d)}`; };
 
@@ -344,22 +346,73 @@
 
     function buildRow(e, showWho) {
       const own = isOwn(e);
-      const editable = own && canEditDate(e.tarih);
-      const actions = el('span', { class: 'ts-row-actions' });
-      if (editable) {
-        actions.append(
-          app.iconButton('pencil', 'Düzenle', { 'aria-label': 'Girişi düzenle', onclick: () => openEntry({ entry: e }) }),
-          app.iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': 'Girişi sil', onclick: () => deleteEntry(e) }));
-      } else if (own) {
-        actions.append(el('span', { class: 'settings-lock', title: `${EDIT_DAYS} günden eski girişler değiştirilemez` }, icon('lock', 'icon-sm')));
-      }
       return el('li', { class: `ts-row${own ? ' is-own' : ''}`, dataset: { id: e.id } },
         showWho ? el('span', { class: 'ts-who', title: app.fullNameOf(e.kullanici) }, app.buildAvatar(e.kullanici, 'avatar-sm'), el('span', { class: 'ts-who-name', textContent: app.fullNameOf(e.kullanici) })) : null,
         el('span', { class: 'ts-row-main' },
           el('span', { class: 'ts-row-task' }, taskLink(e), alanTag(entryAlan(e))),
           e.not ? el('span', { class: 'ts-note', textContent: e.not }) : null),
         el('span', { class: 'ts-hours', textContent: formatHours(e.saat) }),
-        actions);
+        el('span', { class: 'ts-row-actions' }, ...entryActions(e)));
+    }
+
+    function entryActions(e) {
+      const own = isOwn(e);
+      if (own && canEditDate(e.tarih)) {
+        return [
+          app.iconButton('pencil', 'Düzenle', { 'aria-label': 'Girişi düzenle', onclick: () => openEntry({ entry: e }) }),
+          app.iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': 'Girişi sil', onclick: () => deleteEntry(e) })];
+      }
+      return own ? [el('span', { class: 'settings-lock', title: `${EDIT_DAYS} günden eski girişler değiştirilemez` }, icon('lock', 'icon-sm'))] : [];
+    }
+
+    // ---------- Task details: "Süre Girişleri" tab ----------
+
+    // All entries of one task: { summary: stat chips (total, count, per person), list: table or empty state }.
+    function buildTaskEntries(entries) {
+      if (!entries.length) {
+        return {
+          summary: [],
+          list: el('div', { class: 'empty-state ts-empty' },
+            el('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('clock', 'icon-lg')),
+            el('p', { class: 'empty-title', textContent: 'Henüz zaman girişi yok' }),
+            el('p', { class: 'empty-text', textContent: 'Bu göreve harcanan süreler burada listelenir.' })),
+        };
+      }
+      const total = sum(entries);
+      const byUser = groupBy(entries, (e) => e.kullanici);
+      const stat = (value, label) => el('span', { class: 'stat' }, el('span', { class: 'stat-value', textContent: value }), el('span', { class: 'stat-label', textContent: label }));
+      const summary = [
+        stat(formatHours(total), 'toplam'),
+        stat(String(entries.length), 'giriş'),
+        ...byUser.map((g) => el('span', { class: 'stat ts-person-stat', title: `${app.fullNameOf(g.key)}: ${g.count} giriş`, dataset: { user: g.key } },
+          app.buildAvatar(g.key, 'avatar-sm'),
+          el('span', { class: 'stat-label', textContent: app.fullNameOf(g.key) }),
+          el('span', { class: 'stat-value', textContent: formatHours(g.hours) }))),
+      ];
+      const sorted = [...entries].sort((a, b) => b.tarih.localeCompare(a.tarih) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+      const rows = sorted.map((e) => {
+        const edited = e.updatedAt && e.createdAt && e.updatedAt !== e.createdAt;
+        return el('tr', { class: isOwn(e) ? 'is-own' : '', dataset: { id: e.id } },
+          el('td', {}, el('span', { class: 'ts-who', title: app.fullNameOf(e.kullanici) }, app.buildAvatar(e.kullanici, 'avatar-sm'), el('span', { class: 'ts-who-name', textContent: app.fullNameOf(e.kullanici) }))),
+          el('td', { title: dayFmt.format(parseIso(e.tarih)), textContent: dateFmt.format(parseIso(e.tarih)) }),
+          el('td', { class: 'num strong', textContent: formatHours(e.saat) }),
+          el('td', { class: `ts-entry-note${e.not ? '' : ' ts-muted'}`, textContent: e.not || '—' }),
+          el('td', { class: 'ts-entry-stamp' },
+            el('span', { textContent: stampLabel(e.createdAt) || '—' }),
+            edited ? el('span', { class: 'ts-muted', textContent: ' · düzenlendi', title: `Düzenlenme: ${stampLabel(e.updatedAt)}` }) : null),
+          el('td', { class: 'ts-entry-actions' }, el('span', { class: 'ts-row-actions' }, ...entryActions(e))));
+      });
+      const head = el('tr', {}, ...[['Kişi'], ['Efor Tarihi'], ['Süre', 'num'], ['Not'], ['Kayıt Tarihi'], ['İşlemler', 'ts-entry-actions']]
+        .map(([label, cls]) => el('th', { class: cls || '', scope: 'col' }, cls === 'ts-entry-actions' ? el('span', { class: 'sr-only', textContent: label }) : label)));
+      const foot = el('tr', {},
+        el('td', { colSpan: 2, textContent: 'Toplam' }),
+        el('td', { class: 'num', textContent: formatHours(total) }),
+        el('td', { colSpan: 3 }));
+      return {
+        summary,
+        list: el('div', { class: 'ts-card' }, el('div', { class: 'ts-table-wrap' },
+          el('table', { class: 'ts-table ts-entry-table' }, el('thead', {}, head), el('tbody', {}, ...rows), el('tfoot', {}, foot)))),
+      };
     }
 
     // ---------- Reports ----------
@@ -809,7 +862,7 @@
       S.tab = tab === 'report' ? 'report' : 'entries';
     }
 
-    return { render, load, openEntry, setTab, tab: () => S.tab, taskEntries, isSelectable, formatHours, sum, isOpen: () => $('#ts-dialog').open };
+    return { render, load, openEntry, setTab, tab: () => S.tab, taskEntries, buildTaskEntries, isSelectable, formatHours, sum, isOpen: () => $('#ts-dialog').open };
   }
 
   window.TaskTimesheet = {

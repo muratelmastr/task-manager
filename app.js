@@ -1283,38 +1283,88 @@
   let timesheet = null; // Timesheet module (signed-in mode)
   let report = null; // Görev raporu module
   let taskTimeToken = 0;
+  let taskTimeShown = null; // task id whose entries the Süre Girişleri tab currently shows
 
-  // Task details: total time logged on the task and who logged it.
+  const setTabCount = (sel, n) => { const b = $(sel); b.hidden = !n; b.textContent = n ? String(n) : ''; };
+
+  // Task details → Süre Girişleri tab: every time entry of the task; own recent ones can be edited/deleted.
   async function loadTaskTime(task) {
-    const field = $('#task-time-field');
     const token = ++taskTimeToken;
-    field.hidden = !timesheet || !task;
-    if (field.hidden) return;
-    const total = $('#task-time-total');
-    const people = $('#task-time-people');
+    if (!timesheet || !task) { taskTimeShown = null; return; }
     const btn = $('#btn-task-time');
     btn.disabled = !timesheet.isSelectable(task);
     btn.title = btn.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : 'Bu göreve zaman girişi yap';
-    total.textContent = '…';
-    total.title = '';
-    people.replaceChildren();
+    const summary = $('#task-time-summary');
+    const list = $('#task-time-list');
+    // A reload of the same task (after an entry changed) keeps the current list until the new one arrives.
+    if (taskTimeShown !== task.id) {
+      taskTimeShown = task.id;
+      setTabCount('#task-time-count', 0);
+      summary.replaceChildren();
+      list.replaceChildren(el('div', { class: 'ts-card ts-loading', 'aria-label': 'Yükleniyor' },
+        ...[60, 85, 70].map((w) => el('span', { class: 'skeleton', style: `width:${w}%` }))));
+    }
     if (!cloud || !cloud.store) return;
     try {
       const entries = await timesheet.taskEntries(task.id);
       if (token !== taskTimeToken) return;
-      total.textContent = entries.length ? timesheet.formatHours(timesheet.sum(entries)) : 'Henüz giriş yok';
-      const byUser = new Map();
-      for (const e of entries) byUser.set(e.kullanici, (byUser.get(e.kullanici) || 0) + e.saat);
-      people.replaceChildren(...[...byUser].sort((a, b) => b[1] - a[1]).map(([u, h]) => el('li', {},
-        buildAvatar(u, 'avatar-sm'),
-        el('span', { class: 'task-time-name', textContent: displayName(u) }),
-        el('span', { class: 'task-time-hours', textContent: timesheet.formatHours(h) }))));
+      const view = timesheet.buildTaskEntries(entries);
+      summary.replaceChildren(...view.summary);
+      list.replaceChildren(view.list);
+      setTabCount('#task-time-count', entries.length);
     } catch (err) {
       if (token !== taskTimeToken) return;
-      total.textContent = '—';
-      total.title = `Zaman girişleri yüklenemedi: ${err.message}`;
+      list.replaceChildren(el('p', { class: 'cloud-error', role: 'alert', textContent: `Zaman girişleri yüklenemedi: ${err.message}` }));
     }
   }
+
+  // ---------- Task dialog tabs: Genel / Süre Girişleri / Yorumlar ----------
+
+  let taskTab = 'general';
+  const taskTabs = () => [...document.querySelectorAll('#task-tabs [role=tab]')];
+
+  // Süre Girişleri and Yorumlar exist only for saved tasks in signed-in mode; without them there is no tab bar.
+  function prepareTaskTabs(task) {
+    $('#task-tab-time').hidden = !(timesheet && task);
+    $('#task-tab-comments').hidden = !(commentsEnabled && task);
+    const any = richTasks && taskTabs().some((b) => b.dataset.tab !== 'general' && !b.hidden);
+    $('#task-tabs').hidden = !any;
+    $('#task-dialog').classList.toggle('has-tabs', any);
+    setTabCount('#comment-count', task ? task.yorumSayisi : 0);
+  }
+
+  function selectTaskTab(name, focus = false) {
+    const visible = taskTabs().filter((b) => !b.hidden);
+    const target = visible.find((b) => b.dataset.tab === name) || visible[0];
+    const changed = taskTab !== target.dataset.tab;
+    taskTab = target.dataset.tab;
+    for (const b of taskTabs()) {
+      const on = b === target;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      $(`#${b.getAttribute('aria-controls')}`).hidden = !on;
+    }
+    if (changed) $('#task-dialog .task-body').scrollTop = 0;
+    if (focus) target.focus();
+  }
+
+  function setupTaskTabs() {
+    const bar = $('#task-tabs');
+    bar.addEventListener('click', (e) => {
+      const tab = e.target.closest('[role=tab]');
+      if (tab) selectTaskTab(tab.dataset.tab);
+    });
+    bar.addEventListener('keydown', (e) => {
+      const tabs = taskTabs().filter((b) => !b.hidden);
+      const i = tabs.indexOf(document.activeElement);
+      if (i < 0) return;
+      const next = { ArrowRight: tabs[(i + 1) % tabs.length], ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length], Home: tabs[0], End: tabs[tabs.length - 1] }[e.key];
+      if (!next) return;
+      e.preventDefault();
+      selectTaskTab(next.dataset.tab, true);
+    });
+  }
+
   // Description editor state: the HTML it was loaded with and the server version it is based on.
   const desc = { original: '', updatedAt: null, loaded: false, token: 0, busy: 0 };
 
@@ -1351,6 +1401,9 @@
     showGorevError(false);
     updateTaskFormState();
     setTaskSaving(false);
+    prepareTaskTabs(task);
+    // Opened from a comment mail: start on the comments.
+    selectTaskTab(comm.focusId ? 'comments' : 'general');
     loadDescription(task);
     loadAttachments(task);
     loadComments(task);
@@ -1393,8 +1446,14 @@
   // Asks before throwing away an edited description.
   function closeTaskDialog() {
     if (savingTask) return;
-    if (descriptionDirty() && !confirm('Açıklamada kaydedilmemiş değişiklikler var. Kaydetmeden kapatılsın mı?')) return;
-    if (commentDraftPending() && !confirm('Gönderilmemiş bir yorumunuz var. Gönderilmeden kapatılsın mı?')) return;
+    if (descriptionDirty()) {
+      selectTaskTab('general');
+      if (!confirm('Açıklamada kaydedilmemiş değişiklikler var. Kaydetmeden kapatılsın mı?')) return;
+    }
+    if (commentDraftPending()) {
+      selectTaskTab('comments');
+      if (!confirm('Gönderilmemiş bir yorumunuz var. Gönderilmeden kapatılsın mı?')) return;
+    }
     $('#task-dialog').close();
   }
 
@@ -2129,7 +2188,7 @@
   // /comments/{task}/{id} = { yazan, metin (≤ 600), tarih, duzenlenme? }. Everyone writes only their
   // own comments. People tagged with @KullaniciAdi and the task owner are mailed by comment-notify.
 
-  const comm = { taskId: null, items: [], token: 0, editing: null, editDraft: '', focusEdit: false, busy: false, focusId: null };
+  const comm = { taskId: null, items: [], loaded: false, token: 0, editing: null, editDraft: '', focusEdit: false, busy: false, focusId: null };
   const commentPath = (taskId, id) => `comments/${taskKey(taskId)}${id ? `/${taskKey(id)}` : ''}`;
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -2188,9 +2247,9 @@
     const token = ++comm.token;
     comm.taskId = task ? task.id : null;
     comm.items = [];
+    comm.loaded = false;
     comm.editing = null;
     closeMentions();
-    $('#comments').hidden = !commentsEnabled;
     if (!commentsEnabled) return;
     $('#comment-input').value = '';
     setCommentBusy(false);
@@ -2206,6 +2265,7 @@
       const list = await cloud.store.get(commentPath(task.id));
       if (token !== comm.token) return;
       comm.items = Object.entries(list || {}).filter(([, v]) => v && typeof v === 'object').map(([id, v]) => commentFromServer(id, v));
+      comm.loaded = true;
       setCommentNote('');
       renderComments();
       setTaskCount(task, 'yorumSayisi', comm.items.length, task.yorumSayisi !== comm.items.length);
@@ -2218,9 +2278,8 @@
 
   function renderComments() {
     const items = [...comm.items].sort((a, b) => b.tarih.localeCompare(a.tarih));
-    const badge = $('#comment-count');
-    badge.hidden = !items.length;
-    badge.textContent = String(items.length);
+    // Until the comments are loaded the tab shows the task's stored count.
+    if (comm.loaded) setTabCount('#comment-count', items.length);
     const me = myUsername();
     $('#comment-list').replaceChildren(...items.map((c) => {
       const editing = comm.editing === c.id;
@@ -4672,7 +4731,8 @@
       btn.addEventListener('click', closeTaskDialog);
     });
     $('#task-dialog').addEventListener('cancel', (e) => { e.preventDefault(); closeTaskDialog(); });
-    $('#task-dialog').addEventListener('close', () => { desc.token += 1; attach.token += 1; attach.taskId = null; comm.token += 1; comm.taskId = null; comm.editing = null; closeMentions(); });
+    $('#task-dialog').addEventListener('close', () => { desc.token += 1; attach.token += 1; attach.taskId = null; comm.token += 1; comm.taskId = null; comm.editing = null; comm.focusId = null; closeMentions(); taskTimeToken += 1; taskTimeShown = null; });
+    setupTaskTabs();
     setupEditor();
     setupImageDialog();
     setupAttachments();
