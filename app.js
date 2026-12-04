@@ -1357,7 +1357,8 @@
     loadTaskTime(task);
     renderTaskReminders();
     $('#task-dialog').showModal();
-    form.elements.gorev.focus();
+    // Only a new task starts in the title; an existing one opens without the title focused (showModal would pick it as the first input).
+    if (task) $('#task-dialog').focus(); else form.elements.gorev.focus();
     if (task) refreshMyReminders();
   }
 
