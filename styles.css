@@ -1296,7 +1296,10 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 /* Task details dialog: description + attachments on the left, fields on the right */
 .modal-task { width: min(1080px, calc(100vw - 32px)); max-height: min(860px, calc(100vh - 32px)); }
 .modal-task.is-simple { width: min(560px, calc(100vw - 32px)); }
-.task-heading { display: flex; align-items: center; gap: var(--space-2); }
+.dialog-header.task-dialog-header { padding-top: var(--space-3); padding-bottom: var(--space-3); }
+.task-dialog-header .dialog-close { margin-top: 2px; }
+.task-heading { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.task-title-row { display: flex; align-items: center; gap: var(--space-1); }
 .task-no-badge {
   flex: none;
   padding: 2px 8px;
@@ -1308,9 +1311,22 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
   border: 1px solid var(--color-primary-border);
   border-radius: var(--radius-sm);
 }
-.task-body { padding-top: var(--space-4); }
-.task-title-field { margin-top: 0; }
-.field .task-title-input { height: 44px; font-size: var(--font-lg); font-weight: 600; }
+/* The first fields' own top margin provides the gap below the header. */
+.dialog-body.task-body { padding-top: 0; }
+/* Title reads as the dialog heading; it shows its input chrome on hover/focus (inline edit). */
+.task-title-input {
+  flex: 1;
+  width: 100%;
+  padding: 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.task-no-badge[hidden] + .task-title-input { margin-left: -9px; }
+.task-title-input:focus { background-color: var(--color-surface); }
 .task-columns { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-5); align-items: start; }
 .modal-task.is-simple .task-columns { grid-template-columns: 1fr; }
 .modal-task.is-simple .task-main { display: none; }
