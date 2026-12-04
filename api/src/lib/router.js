@@ -5,12 +5,14 @@
 //   /auth/<action>           sign-in API
 //   /assignment-notify       assignment mail
 //   /comment-notify          comment mail (@mentions + task owner)
+//   /reminders[/<id>]        the caller's task reminders (mailed by the taskReminders timer)
 //   /health                  liveness check
 
 const { createDb } = require('./db');
 const { createAuth } = require('./auth');
 const { handleNotify } = require('./notify');
 const { handleCommentNotify } = require('./comments');
+const { handleReminders } = require('./reminders');
 const { jsonDoc } = require('./store');
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'GET,PUT,PATCH,DELETE,POST,OPTIONS' };
@@ -19,6 +21,7 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 function createApi(deps) {
   const doc = jsonDoc(deps.adapter, 'db.json');
   const authDoc = jsonDoc(deps.adapter, 'auth.json');
+  const remindersDoc = jsonDoc(deps.adapter, 'reminders.json');
   const db = createDb({ doc, adapter: deps.adapter, now: deps.now });
   const auth = createAuth({ ...deps, db, authDoc });
 
@@ -72,6 +75,20 @@ function createApi(deps) {
         return reply(res.status, res.body);
       }
 
+      if (path === 'reminders' || path.startsWith('reminders/')) {
+        const email = auth.verifyAccess(bearer(req.headers));
+        if (!email) return reply(401, { error: 'Oturum doğrulanamadı.' });
+        let id;
+        try { id = decodeURIComponent(path.slice('reminders'.length).replace(/^\//, '')); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
+        if (id && !/^[\w-]{1,64}$/.test(id)) return reply(404, { error: 'Hatırlatıcı bulunamadı.' });
+        let body = null;
+        if (req.method === 'POST') {
+          try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
+        }
+        const res = await handleReminders({ ...deps, db, remindersDoc }, { method: req.method, id, email, body, query });
+        return reply(res.status, res.body);
+      }
+
       if (path === 'db' || path.startsWith('db/')) {
         const token = bearer(req.headers, query);
         const email = auth.verifyAccess(token);
@@ -88,7 +105,7 @@ function createApi(deps) {
     }
   }
 
-  return { handle, db, auth, doc, authDoc, adapter: deps.adapter };
+  return { handle, db, auth, doc, authDoc, remindersDoc, adapter: deps.adapter };
 }
 
 module.exports = { createApi };
