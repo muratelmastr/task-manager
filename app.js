@@ -2869,13 +2869,14 @@
     sahip: { icon: 'user', text: 'Görevden sorumlu kişi.' },
     durum: { icon: 'status', text: 'Görevin ilerleme durumu. Board sütunları bu sırayla gösterilir.' },
     ortam: { icon: 'server', text: 'Görevin ilgili olduğu ortam.' },
-    kullanicilar: { icon: 'users', text: 'Uygulamaya giriş yapabilen ekip üyeleri.' },
+    kullanicilar: { icon: 'users', text: 'Uygulamaya giriş yapabilen ekip üyeleri; görevlere sahip olarak atanırlar.' },
   };
   // Signed-in mode with the Azure API: the user accounts are a setting too (managed by managers).
+  // They replace the Sahip row: the Sahip list is the user names and still backs task owners.
   const USERS_KEY = 'kullanicilar';
   const usersOn = () => !!usersUrl && !!directory;
   const isManager = () => !!currentUser && currentUser.yonetici;
-  const settingsKeys = () => (usersOn() ? [...LIST_KEYS, USERS_KEY] : LIST_KEYS);
+  const settingsKeys = () => (usersOn() ? LIST_KEYS.map((k) => (k === 'sahip' ? USERS_KEY : k)) : LIST_KEYS);
   const settingsLabel = (key) => (key === USERS_KEY ? 'Kullanıcılar' : LIST_LABELS[key]);
   const SETTINGS_PREVIEW = 5;
   // key: setting open in the details panel. flash: { key, value, text } row to highlight after the
@@ -3054,7 +3055,7 @@
 
   function renderSettingsDetail(key) {
     const panel = $('#settings-detail');
-    if (key === USERS_KEY && !usersOn()) key = settingsUi.key = null;
+    if (!settingsKeys().includes(key)) key = settingsUi.key = null;
     $('#settings-view').classList.toggle('has-detail', !!key);
     panel.hidden = !key;
     if (!key) {
@@ -3070,9 +3071,7 @@
         ? [note('info', 'Yeni kullanıcı, davet mailindeki bağlantıyla ya da sizin belirlediğiniz şifreyle giriş yapar. Silinen kullanıcının görevleri, yorumları ve zaman girişleri korunur.')]
         : [note('lock', 'Kullanıcıları yalnızca yöneticiler ekleyebilir, düzenleyebilir ve silebilir.')];
     } else if (readOnly) {
-      notes = [note('lock', usersOn()
-        ? 'Sahip listesi kullanıcı hesaplarından otomatik oluşur. Kullanıcıları "Kullanıcılar" ayarından yönetin.'
-        : 'Sahip listesi kullanıcı hesaplarından otomatik oluşur; burada değiştirilemez.')];
+      notes = [note('lock', 'Sahip listesi kullanıcı hesaplarından otomatik oluşur; burada değiştirilemez.')];
     } else {
       notes = [note('info', 'Bir değeri yeniden adlandırdığınızda onu kullanan görevler de güncellenir. Görevlerde kullanılan değerler silinemez.')];
     }
