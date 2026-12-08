@@ -976,7 +976,6 @@ body.no-task-extras .col-no, body.no-task-extras td.cell-no { display: none; }
 #task-table tr.due-red td:first-child { box-shadow: inset 3px 0 0 var(--color-danger); }
 #task-table tr.is-new td:first-child { box-shadow: inset 3px 0 0 var(--color-primary); }
 #task-table tr.is-done td { color: var(--color-text-muted); }
-#task-table tr.is-done .gorev-input { text-decoration: line-through; text-decoration-color: var(--color-border-strong); }
 #task-table tr.is-done select.cell-alan, #task-table tr.is-done .owner-cell .avatar { opacity: .7; }
 
 /* Empty + loading states */
@@ -1126,7 +1125,7 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 .card.due-yellow::before { background: var(--color-warning); }
 .card.due-red::before { background: var(--color-danger); }
 .card.is-done { background: var(--color-surface-muted); box-shadow: none; }
-.card.is-done .card-title { color: var(--color-text-muted); text-decoration: line-through; text-decoration-color: var(--color-border-strong); }
+.card.is-done .card-title { color: var(--color-text-muted); }
 .card.is-done .card-alan, .card.is-done .env-chip, .card.is-done .avatar { opacity: .7; }
 
 .card-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; }
