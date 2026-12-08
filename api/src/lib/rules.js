@@ -6,7 +6,7 @@
 
 const { getAt, splitPath, isObject } = require('./tree');
 
-const COLLECTIONS = ['users', 'tasks', 'lists', 'taskNumbers', 'details', 'attachments', 'files', 'timesheets', 'assignmentMails', 'comments', 'commentMails'];
+const COLLECTIONS = ['users', 'tasks', 'lists', 'taskNumbers', 'details', 'attachments', 'files', 'timesheets', 'assignmentMails', 'comments', 'commentMails', 'logs'];
 const MAX_COMMENT = 600;
 const DONE = 'Tamamlandı';
 const DAY_MS = 86400000;
@@ -168,7 +168,7 @@ function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now()) {
       return true;
     }
     default:
-      return false; // users are read-only; unknown collections are closed
+      return false; // users and logs (written by the server, logs.js) are read-only; unknown collections are closed
   }
 }
 

@@ -194,6 +194,10 @@
         ".write": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists() && !newData.exists() && !newData.parent().parent().child('tasks/' + $key).exists()"
       }
     },
+    "logs": {
+      ".read": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists()",
+      ".write": false
+    },
     "timesheets": {
       ".read": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists()",
       ".indexOn": [

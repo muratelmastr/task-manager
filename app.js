@@ -1320,15 +1320,16 @@
     }
   }
 
-  // ---------- Task dialog tabs: Genel / Süre Girişleri / Yorumlar ----------
+  // ---------- Task dialog tabs: Genel / Süre Girişleri / Yorumlar / Log ----------
 
   let taskTab = 'general';
   const taskTabs = () => [...document.querySelectorAll('#task-tabs [role=tab]')];
 
-  // Süre Girişleri and Yorumlar exist only for saved tasks in signed-in mode; without them there is no tab bar.
+  // Süre Girişleri, Yorumlar and Log exist only for saved tasks in signed-in mode; without them there is no tab bar.
   function prepareTaskTabs(task) {
     $('#task-tab-time').hidden = !(timesheet && task);
     $('#task-tab-comments').hidden = !(commentsEnabled && task);
+    $('#task-tab-log').hidden = !(logsEnabled && task);
     const any = richTasks && taskTabs().some((b) => b.dataset.tab !== 'general' && !b.hidden);
     $('#task-tabs').hidden = !any;
     $('#task-dialog').classList.toggle('has-tabs', any);
@@ -1347,6 +1348,7 @@
       $(`#${b.getAttribute('aria-controls')}`).hidden = !on;
     }
     if (changed) $('#task-dialog .task-body').scrollTop = 0;
+    if (taskTab === 'log' && changed) loadLogs(editingTask);
     if (focus) target.focus();
   }
 
@@ -1404,6 +1406,7 @@
     updateTaskFormState();
     setTaskSaving(false);
     prepareTaskTabs(task);
+    resetLogs();
     // Opened from a comment mail: start on the comments.
     selectTaskTab(comm.focusId ? 'comments' : 'general');
     loadDescription(task);
@@ -2543,6 +2546,132 @@
       }
     });
     $('#btn-comment').addEventListener('click', postComment);
+  }
+
+  // ---------- Task log (Log tab) ----------
+  // Written by the Azure API on every change of the task, its description, comments, attachments
+  // and time entries (api/src/lib/logs.js); read-only here. Loaded each time the tab is opened.
+
+  const logsEnabled = commentsEnabled;
+  const logState = { token: 0 };
+  const LOG_FIELDS = {
+    gorev: { label: 'Başlık', icon: 'pencil' },
+    alan: { label: 'Alan', icon: 'tag' },
+    sahip: { label: 'Sahip', icon: 'user' },
+    durum: { label: 'Durum', icon: 'status' },
+    oncelik: { label: 'Öncelik', icon: 'prio-medium' },
+    ortam: { label: 'Ortam', icon: 'server' },
+    tamamlanmaTarihi: { label: 'Tamamlanma Tarihi', icon: 'calendar' },
+  };
+  const LOG_ACTIONS = {
+    aciklama: { icon: 'text', ekle: 'açıklama ekledi', guncelle: 'açıklamayı güncelledi', sil: 'açıklamayı kaldırdı' },
+    yorum: { icon: 'message', ekle: 'yorum ekledi', guncelle: 'yorumunu düzenledi', sil: 'yorumunu sildi' },
+    ek: { icon: 'paperclip', ekle: 'dosya ekledi', sil: 'dosya sildi' },
+    zaman: { icon: 'clock', ekle: 'zaman girişi ekledi', guncelle: 'zaman girişini güncelledi', sil: 'zaman girişini sildi' },
+  };
+
+  function setLogNote(text) {
+    const n = $('#log-note');
+    n.hidden = !text;
+    n.textContent = text || '';
+  }
+
+  function logFieldValue(field, v) {
+    const s = str(v);
+    if (field === 'oncelik') return s || NO_PRIORITY_LABEL;
+    if (!s) return field === 'sahip' ? EMPTY_LABELS.sahip : '—';
+    if (field === 'sahip') return displayName(s);
+    if (field === 'tamamlanmaTarihi' && isIsoDate(s)) return formatDate(s);
+    return s;
+  }
+
+  function logTimeText(e) {
+    if (!e || typeof e !== 'object') return '';
+    const hours = Number(e.saat) || 0;
+    const parts = [timesheet ? timesheet.formatHours(hours) : `${hours} sa`];
+    if (isIsoDate(str(e.tarih))) parts.push(formatDate(str(e.tarih)));
+    if (str(e.not)) parts.push(str(e.not));
+    return parts.join(' · ');
+  }
+
+  // { icon, action, eski?, yeni?, quote? } for one log entry.
+  function describeLog(e) {
+    if (e.tur === 'olustur') return { icon: 'plus', action: 'görevi oluşturdu' };
+    if (e.tur === 'alan') {
+      const f = LOG_FIELDS[e.alan] || { label: e.alan, icon: 'pencil' };
+      return { icon: f.icon, action: e.alan === 'gorev' ? 'başlığı değiştirdi' : `${f.label} alanını değiştirdi`, eski: logFieldValue(e.alan, e.eski), yeni: logFieldValue(e.alan, e.yeni) };
+    }
+    const a = LOG_ACTIONS[e.tur];
+    if (!a) return { icon: 'info', action: 'görevi değiştirdi' };
+    const out = { icon: a.icon, action: a[e.islem] || a.guncelle || 'değiştirdi' };
+    if (e.tur === 'zaman') {
+      if (e.islem === 'guncelle') Object.assign(out, { eski: logTimeText(e.eski), yeni: logTimeText(e.yeni) });
+      else out.quote = logTimeText(e.yeni || e.eski);
+    } else if (e.tur === 'yorum') {
+      if (e.islem === 'guncelle') Object.assign(out, { eski: str(e.eski), yeni: str(e.yeni) });
+      else out.quote = str(e.yeni || e.eski);
+    } else if (e.tur === 'ek') {
+      out.quote = str(e.yeni || e.eski);
+    }
+    return out;
+  }
+
+  function buildLogItem(e) {
+    const d = describeLog(e);
+    const li = el('li', { class: `log-item log-${e.tur}` },
+      el('span', { class: 'log-icon', 'aria-hidden': 'true' }, icon(d.icon, 'icon-sm')),
+      el('div', { class: 'log-body' },
+        el('div', { class: 'log-head' },
+          el('strong', { class: 'log-author', textContent: displayName(e.kim) || '—' }),
+          el('span', { class: 'log-action', textContent: d.action }),
+          el('time', { class: 'log-time', dateTime: e.tarih, textContent: formatDateTime(e.tarih), title: new Date(e.tarih).toLocaleString('tr-TR') }))));
+    const body = li.querySelector('.log-body');
+    if (d.eski !== undefined || d.yeni !== undefined) {
+      body.append(el('div', { class: 'log-change' },
+        el('span', { class: 'log-old', textContent: d.eski || '—', title: 'Önceki değer' }),
+        el('span', { class: 'log-arrow', 'aria-label': 'yeni değer', textContent: '→' }),
+        el('span', { class: 'log-new', textContent: d.yeni || '—', title: 'Yeni değer' })));
+    } else if (d.quote) {
+      body.append(el('p', { class: 'log-quote', textContent: d.quote }));
+    }
+    return li;
+  }
+
+  // Called when the dialog opens: forgets the previous task's log (it is loaded with the tab).
+  function resetLogs() {
+    logState.token += 1;
+    setLogNote('');
+    $('#log-list').replaceChildren();
+  }
+
+  async function loadLogs(task) {
+    if (!logsEnabled || !task || !cloud || !cloud.store) return;
+    const token = ++logState.token;
+    const list = $('#log-list');
+    if (!list.children.length) {
+      list.replaceChildren(...[70, 55, 80].map((w) => el('li', { class: 'log-item log-loading', 'aria-hidden': 'true' }, el('span', { class: 'skeleton', style: `width:${w}%` }))));
+    }
+    let raw;
+    try {
+      raw = await cloud.store.get(`logs/${taskKey(task.id)}`);
+    } catch (err) {
+      if (token !== logState.token) return;
+      list.replaceChildren();
+      setLogNote(`Log yüklenemedi: ${err.message}`);
+      return;
+    }
+    if (token !== logState.token) return;
+    const items = Object.entries(raw || {})
+      .filter(([, v]) => v && typeof v === 'object' && v.tur)
+      .map(([id, v]) => ({ ...v, id, tarih: str(v.tarih), kim: str(v.kim) }))
+      .sort((a, b) => b.tarih.localeCompare(a.tarih) || b.id.localeCompare(a.id));
+    const recorded = items.length;
+    // Tasks created before the log existed: their creation is known from the task itself.
+    if (!items.some((x) => x.tur === 'olustur') && task.createdAt && task.createdBy) {
+      items.push({ id: '', tur: 'olustur', kim: task.createdBy, tarih: task.createdAt });
+    }
+    setLogNote(recorded ? '' : 'Bu görevde henüz kayıtlı bir değişiklik yok.');
+    list.replaceChildren(...items.map(buildLogItem));
   }
 
   function renderSummary() {
