@@ -330,6 +330,7 @@
         <button type="button" role="tab" id="task-tab-general" class="task-tab" data-tab="general" aria-controls="task-panel-general" aria-selected="true">Genel</button>
         <button type="button" role="tab" id="task-tab-time" class="task-tab" data-tab="time" aria-controls="task-panel-time" aria-selected="false" tabindex="-1">Süre Girişleri <span id="task-time-count" class="count-badge" hidden></span></button>
         <button type="button" role="tab" id="task-tab-comments" class="task-tab" data-tab="comments" aria-controls="task-panel-comments" aria-selected="false" tabindex="-1">Yorumlar <span id="comment-count" class="count-badge" hidden></span></button>
+        <button type="button" role="tab" id="task-tab-log" class="task-tab" data-tab="log" aria-controls="task-panel-log" aria-selected="false" tabindex="-1">Log</button>
       </div>
       <div class="dialog-body task-body">
         <div class="task-columns task-panel" id="task-panel-general" role="tabpanel" aria-labelledby="task-tab-general">
@@ -410,6 +411,10 @@
           </div>
           <p id="comment-note" class="attach-note" hidden></p>
           <ul id="comment-list" class="comment-list"></ul>
+        </section>
+        <section class="task-panel task-log-panel" id="task-panel-log" role="tabpanel" aria-labelledby="task-tab-log" hidden>
+          <p id="log-note" class="attach-note" hidden></p>
+          <ol id="log-list" class="log-list"></ol>
         </section>
       </div>
       <div class="dialog-actions">

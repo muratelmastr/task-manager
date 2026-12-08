@@ -7,9 +7,11 @@
 //   DELETE <path>.json
 // Every request is checked against the rules (rules.js). Attachment chunks
 // (files/<key>/<fileId>/p/<i>) are stored as separate blobs; everything else lives in db.json.
+// Task changes are recorded in logs/<taskKey> by the server (logs.js).
 
 const { splitPath, getAt, setAt, clone, isObject, userKey } = require('./tree');
 const { canRead, canWrite } = require('./rules');
+const { recordLogs } = require('./logs');
 
 class DbError extends Error {
   constructor(status, message) {
@@ -79,6 +81,7 @@ function plan(current, writes, me, nowMs) {
     setAt(next, segs, value);
   }
   for (const [path] of writes) if (!canWrite(path, current, next, me, nowMs)) throw denied();
+  recordLogs(current || {}, next, writes, me, nowMs);
   // Chunks are not stored in db.json.
   for (const files of Object.values(isObject(next.files) ? next.files : {})) {
     for (const node of Object.values(isObject(files) ? files : {})) if (isObject(node)) delete node.p;
