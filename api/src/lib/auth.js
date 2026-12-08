@@ -8,7 +8,8 @@
 // session = { idToken, refreshToken, expiresIn, email, localId }
 //
 // auth.json: { users: { <email>: { hash, ver, failed, lockedUntil, migratedAt?, updatedAt } },
-//              resets: { <sha256(token)>: { email, exp } } }
+//              resets: { <sha256(token)>: { email, exp, at } } }
+// Password links also come from user management (api/src/lib/users.js): invites stay valid longer.
 // Accounts without a hash yet are checked once against Firebase Authentication (FIREBASE_API_KEY)
 // and then migrated, so existing passwords keep working.
 
@@ -144,9 +145,9 @@ function createAuth(deps) {
     await deps.authDoc.update((cur) => {
       cur.resets = isObject(cur.resets) ? cur.resets : {};
       for (const [h, r] of Object.entries(cur.resets)) if (!r || r.exp <= now()) delete cur.resets[h];
-      const recent = Object.values(cur.resets).filter((r) => r.email === email && r.exp - RESET_TTL_MS > now() - 60000);
+      const recent = Object.values(cur.resets).filter((r) => r.email === email && (r.at || r.exp - RESET_TTL_MS) > now() - 60000);
       if (recent.length) { send = false; return cur; } // at most one mail a minute
-      cur.resets[sha256(token)] = { email, exp: now() + RESET_TTL_MS };
+      cur.resets[sha256(token)] = { email, exp: now() + RESET_TTL_MS, at: now() };
       return cur;
     });
     if (send) {
@@ -182,6 +183,41 @@ function createAuth(deps) {
     return { status: 200, body: session(reset.email, user, ver) };
   }
 
+  // User management: a new password link for email (older links stop working). Returns the token.
+  async function issuePasswordLink(email, ttlMs) {
+    const token = randomToken();
+    await deps.authDoc.update((cur) => {
+      cur.resets = isObject(cur.resets) ? cur.resets : {};
+      for (const [h, r] of Object.entries(cur.resets)) if (!r || r.email === email || r.exp <= now()) delete cur.resets[h];
+      cur.resets[sha256(token)] = { email, exp: now() + ttlMs, at: now() };
+      return cur;
+    });
+    return token;
+  }
+
+  // User management: sets the password and signs out the user's open sessions.
+  async function setPassword(email, password) {
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD) return false;
+    const newHash = await hashPassword(password);
+    await deps.authDoc.update((cur) => {
+      cur.users = isObject(cur.users) ? cur.users : {};
+      const rec = isObject(cur.users[email]) ? cur.users[email] : {};
+      cur.users[email] = { ...rec, hash: newHash, ver: (rec.ver || 0) + 1, failed: 0, lockedUntil: 0, updatedAt: new Date(now()).toISOString() };
+      return cur;
+    });
+    return true;
+  }
+
+  // User management: forgets the account's password and pending links.
+  async function forget(email) {
+    await deps.authDoc.update((cur) => {
+      let changed = false;
+      if (isObject(cur.users) && cur.users[email]) { delete cur.users[email]; changed = true; }
+      for (const [h, r] of Object.entries(isObject(cur.resets) ? cur.resets : {})) if (!r || r.email === email) { delete cur.resets[h]; changed = true; }
+      return changed ? cur : undefined;
+    });
+  }
+
   // Returns the e-mail of a valid access token, or null.
   function verifyAccess(token) {
     const p = verifyToken(token, deps.secret, 'access', now());
@@ -199,7 +235,7 @@ function createAuth(deps) {
     }
   }
 
-  return { handle, verifyAccess, login, refresh, resetRequest, resetConfirm };
+  return { handle, verifyAccess, login, refresh, resetRequest, resetConfirm, issuePasswordLink, setPassword, forget };
 }
 
-module.exports = { createAuth };
+module.exports = { createAuth, MIN_PASSWORD, looksLikeEmail };

@@ -75,7 +75,7 @@ Veriler ve kullanıcı girişi **Azure** üzerindedir (bkz. [Azure kurulumu](#az
   - **Çıkış yap:** Oturum ve tarayıcıdaki görev kopyası silinir.
   - **Firebase'den taşınan hesaplar:** Herkes Azure'a ilk girişte **eski şifresiyle** girer; şifre bir kez Firebase'e doğrulatılır ve Azure'a (scrypt özeti olarak) taşınır. Sonraki girişler yalnızca Azure'u kullanır.
 - **Erişim:** Yalnızca `/users` listesinde e-postası bulunan kullanıcılar giriş yapabilir ve veriyi görebilir. Listeden çıkarılan biri bir sonraki eşitlemede "erişimi yok" uyarısıyla oturumdan çıkarılır.
-- **Sahip listesi = kullanıcılar:** Sahip değerleri `/users` listesinden (sıra alanına göre) otomatik oluşur; Ayarlar'da salt okunurdur. Kullanıcı eklemeden önceki isimler ("Murat E.", "Murat Elmas" gibi) tek bir kullanıcıya açıkça uyuyorsa otomatik olarak kullanıcı adına çevrilir.
+- **Sahip listesi = kullanıcılar:** Sahip değerleri `/users` listesinden (sıra alanına göre) otomatik oluşur; Ayarlar'da salt okunurdur (kullanıcılar **Ayarlar → Kullanıcılar** panelinden yöneticilerce eklenir, düzenlenir ve silinir; bkz. [Ekip üyeleri](#ekip-üyeleri)). Kullanıcı eklemeden önceki isimler ("Murat E.", "Murat Elmas" gibi) tek bir kullanıcıya açıkça uyuyorsa otomatik olarak kullanıcı adına çevrilir.
 - **Oluşturan:** Yeni görevlerde görevi oluşturan kullanıcı kaydedilir ve görev penceresinde "Oluşturan" olarak gösterilir (sonradan değiştirilemez). Liste ve kartlarda gösterilmez.
 - **Benim görevlerim:** Araç çubuğundaki kişi ikonlu düğme, Sahip filtresini giriş yapan kullanıcıya ayarlar; tekrar tıklayınca kaldırır.
 - **Atama maili:** Bir görev bir ekip üyesine atandığında (sahibi olarak yeni görev oluşturulduğunda veya Sahip değiştirildiğinde) o kişiye mail gider. Mailde görev no, başlık, Alan, Öncelik, Durum, Tamamlanma Tarihi, atayan kişi ve görevi doğrudan açan **Görevi aç** bağlantısı (`?gorev=No`) bulunur. Kişi kendini atarsa veya görev Sahip değişmeden kaydedilirse mail gitmez. Çevrimdışıyken yapılan atamalar bağlantı gelince bildirilir.
@@ -91,7 +91,7 @@ Veri yapısı (Firebase'deki ile aynı):
 |---|---|
 | `/tasks/{id}` | `id, gorev, alan, sahip, durum, oncelik, ortam, tamamlanmaTarihi (YYYY-MM-DD), completedAt, createdAt, updatedAt, createdBy, no, aciklamaVar, ekSayisi` |
 | `/lists/{alan\|sahip\|durum\|ortam}` | Değerler, her satırda bir değer olacak şekilde metin |
-| `/users/{e-posta anahtarı}` | `ad, soyad, kullaniciAdi, email, sira` – `api/tools/users.js` ile düzenlenir |
+| `/users/{e-posta anahtarı}` | `ad, soyad, kullaniciAdi, email, sira, yonetici?` – Ayarlar → Kullanıcılar (yöneticiler) veya `api/tools/users.js` ile düzenlenir |
 | `/taskNumbers/{no}` | Numarayı alan görevin anahtarı. Yalnızca bir kez yazılabilir; numaraların benzersiz olmasını sağlar. |
 | `/details/{id}` | `aciklama` (temizlenmiş HTML; resimler `data:image/…;base64` olarak gömülü – toplam en fazla 3.000.000, resimler hariç metin en fazla 100.000 karakter), `updatedAt`, `updatedBy` – yalnızca detay açılınca okunur |
 | `/attachments/{id}/{dosyaId}` | `ad, boyut, tur, yukleyen, yuklenmeTarihi, parca` |
@@ -123,6 +123,7 @@ Azure Function App  task-manager-notify-wf3n2h
    ├─ /api/assignment-notify  atama maili
    ├─ /api/comment-notify     yorum maili (etiketlenenler + görev sahibi)
    ├─ /api/reminders          kişisel görev hatırlatıcıları (listele / ekle / sil)
+   ├─ /api/users              kullanıcı yönetimi (yalnızca yöneticiler: ekle / düzenle / sil)
    ├─ overdueDigest           her gün 10:00 (TR) gecikme maili
    ├─ taskReminders           her dakika, zamanı gelen hatırlatıcıların maili
    └─ dailyBackup             her gece 01:30 (UTC) yedek
@@ -168,16 +169,24 @@ az functionapp config appsettings set -g rg-MURAT -n task-manager-notify-wf3n2h 
 
 ### Ekip üyeleri
 
-Araçlar yerel bilgisayarda, `api` klasöründe çalıştırılır (`npm install` sonrası). Bağlantı dizesi:
+**Yöneticiler** (`/users/…/yonetici = true`) kullanıcıları uygulamadan yönetir: **Ayarlar → Kullanıcılar** panelinde **Kullanıcı ekle** ile e-posta, ad, soyad, kullanıcı adı ve yöneticilik girilir; şifre için iki seçenekten biri seçilir:
+
+- **Davet maili gönder:** Kullanıcıya şifresini belirleyeceği bir bağlantı gönderilir (7 gün geçerli, tek kullanımlık).
+- **Şifreyi ben belirleyeceğim:** Yönetici ilk şifreyi girer ve kullanıcıya kendisi iletir.
+
+Aynı panelde kullanıcı düzenlenebilir (ad, soyad, yöneticilik; şifre aynen bırakılabilir, şifre belirleme maili gönderilebilir veya yeni şifre girilebilir – yeni şifre açık oturumları kapatır) ve silinebilir. E-posta ve kullanıcı adı görevlerde/kayıtlarda kullanıldığı için değiştirilemez; yönetici kendi hesabını silemez ve kendi yöneticiliğini kaldıramaz. Yönetici olmayanlar listeyi yalnızca görür. Uygulama `/api/users` uç noktasını kullanır (`/users` veri API'si üzerinden yazmaya kapalı kalır).
+
+İlk yönetici ve toplu işler için araçlar yerel bilgisayarda, `api` klasöründe çalıştırılır (`npm install` sonrası). Bağlantı dizesi:
 
 ```powershell
 $env:DATA_CONNECTION = az storage account show-connection-string -g rg-MURAT -n taskmgrdatawf3n2h --query connectionString -o tsv
 node tools/users.js list
-node tools/users.js add --email ayse@logosoft.com.tr --ad Ayşe --soyad Yılmaz --kullanici Ayse
+node tools/users.js set-admin --email murate@logosoft.com.tr          # yönetici yap (--off ile kaldır)
+node tools/users.js add --email ayse@logosoft.com.tr --ad Ayşe --soyad Yılmaz --kullanici Ayse [--yonetici]
 node tools/users.js remove --email ayse@logosoft.com.tr
 ```
 
-Yeni üye giriş ekranındaki **Şifremi unuttum** ile şifresini belirler (veya `NEW_PASSWORD` ortam değişkeniyle `node tools/users.js set-password --email …`). Listeden çıkarılan üyenin görevleri ve zaman girişleri korunur.
+Araçla eklenen üye giriş ekranındaki **Şifremi unuttum** ile şifresini belirler (veya `NEW_PASSWORD` ortam değişkeniyle `node tools/users.js set-password --email …`). Listeden çıkarılan üyenin görevleri ve zaman girişleri korunur.
 
 ### Yedekleme ve geri yükleme
 

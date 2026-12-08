@@ -71,6 +71,8 @@
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.2 6.5-6.2s6.5 2.6 6.5 6.2M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2c2.1.8 3.5 2.9 3.5 5.8"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
   </svg>
 
   <div id="login-screen" class="login-screen" hidden>
@@ -479,6 +481,60 @@
           <ul id="reminder-list" class="attach-list reminder-list"></ul>
         </section>
         <p id="reminder-error" class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Vazgeç</button>
+        <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true" hidden></span><span class="submit-label">Kaydet</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="um-dialog" class="modal" aria-labelledby="um-dialog-title">
+    <form id="um-form" novalidate>
+      <div class="dialog-header">
+        <div class="dialog-heading">
+          <h2 id="um-dialog-title">Kullanıcı ekle</h2>
+          <p class="dialog-subtitle" id="um-dialog-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close aria-label="Kapat" title="Kapat"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="dialog-body">
+        <div class="field">
+          <label class="field-label" for="um-email">E-posta <span class="required" aria-hidden="true">*</span></label>
+          <input type="email" id="um-email" class="input" maxlength="120" autocomplete="off" spellcheck="false" placeholder="ad.soyad@firma.com" aria-describedby="um-email-hint">
+          <span id="um-email-hint" class="field-hint">Kullanıcı bu adresle giriş yapar.</span>
+        </div>
+        <div class="field-grid">
+          <div class="field">
+            <label class="field-label" for="um-ad">Ad <span class="required" aria-hidden="true">*</span></label>
+            <input type="text" id="um-ad" class="input" maxlength="60" autocomplete="off">
+          </div>
+          <div class="field">
+            <label class="field-label" for="um-soyad">Soyad</label>
+            <input type="text" id="um-soyad" class="input" maxlength="60" autocomplete="off">
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="um-name">Kullanıcı adı <span class="required" aria-hidden="true">*</span></label>
+          <input type="text" id="um-name" class="input" maxlength="30" autocomplete="off" spellcheck="false" placeholder="ör. Ayse" aria-describedby="um-name-hint">
+          <span id="um-name-hint" class="field-hint">Görevlerde sahip olarak ve @etiketlerde görünür. Harf, rakam, nokta, tire ve alt çizgi; sonradan değiştirilemez.</span>
+        </div>
+        <div class="field">
+          <label class="switch" for="um-admin"><input type="checkbox" id="um-admin"><span class="switch-track" aria-hidden="true"></span><span>Yönetici <span class="field-hint">– kullanıcı ekleyebilir, düzenleyebilir ve silebilir</span></span></label>
+        </div>
+        <fieldset class="field choice-group">
+          <legend class="field-label">Şifre</legend>
+          <label class="choice" id="um-pw-keep-choice"><input type="radio" name="um-pw" value=""><span><strong>Değiştirme</strong><span class="field-hint">Kullanıcının mevcut şifresi aynen kalır.</span></span></label>
+          <label class="choice"><input type="radio" name="um-pw" value="davet"><span><strong id="um-pw-invite-label">Davet maili gönder</strong><span class="field-hint" id="um-pw-invite-hint"></span></span></label>
+          <label class="choice"><input type="radio" name="um-pw" value="belirle"><span><strong>Şifreyi ben belirleyeceğim</strong><span class="field-hint">Şifreyi kullanıcıya siz iletirsiniz.</span></span></label>
+          <div class="field user-pw-field" id="um-pw-field" hidden>
+            <label class="field-label" for="um-password">Şifre <span class="required" aria-hidden="true">*</span></label>
+            <input type="password" id="um-password" class="input" autocomplete="new-password" minlength="6" aria-describedby="um-password-hint">
+            <span id="um-password-hint" class="field-hint">En az 6 karakter.</span>
+          </div>
+        </fieldset>
+        <p id="um-error" class="form-error" role="alert" hidden></p>
       </div>
       <div class="dialog-actions">
         <span class="spacer"></span>

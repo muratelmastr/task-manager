@@ -6,6 +6,7 @@
 //   /assignment-notify       assignment mail
 //   /comment-notify          comment mail (@mentions + task owner)
 //   /reminders[/<id>]        the caller's task reminders (mailed by the taskReminders timer)
+//   /users[/<email>]         user management (managers only)
 //   /health                  liveness check
 
 const { createDb } = require('./db');
@@ -13,6 +14,7 @@ const { createAuth } = require('./auth');
 const { handleNotify } = require('./notify');
 const { handleCommentNotify } = require('./comments');
 const { handleReminders } = require('./reminders');
+const { handleUsers } = require('./users');
 const { jsonDoc } = require('./store');
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'GET,PUT,PATCH,DELETE,POST,OPTIONS' };
@@ -86,6 +88,19 @@ function createApi(deps) {
           try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
         }
         const res = await handleReminders({ ...deps, db, remindersDoc }, { method: req.method, id, email, body, query });
+        return reply(res.status, res.body);
+      }
+
+      if (path === 'users' || path.startsWith('users/')) {
+        const email = auth.verifyAccess(bearer(req.headers));
+        if (!email) return reply(401, { error: 'Oturum doğrulanamadı.' });
+        let target;
+        try { target = decodeURIComponent(path.slice('users'.length).replace(/^\//, '')); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
+        let body = null;
+        if (req.method === 'POST' || req.method === 'PATCH') {
+          try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
+        }
+        const res = await handleUsers({ ...deps, db, auth }, { method: req.method, target, email, body });
         return reply(res.status, res.body);
       }
 

@@ -206,6 +206,23 @@ ${button(link, 'Yeni şifre belirle')}`);
   return { subject, html, text };
 }
 
+// User management: a link to set the password, sent by a manager (isNew: the account was just created).
+function buildInviteMail({ user, inviter, link, days, isNew }) {
+  const name = user.ad || fullName(user);
+  const by = fullName(inviter);
+  const subject = isNew ? 'SkyTrack – hesabınız oluşturuldu' : 'SkyTrack – şifre belirleme';
+  const intro = isNew
+    ? `${by}, sizin için bir SkyTrack hesabı oluşturdu. Kullanıcı adınız: ${user.kullaniciAdi}. Giriş yapmadan önce aşağıdaki bağlantıdan şifrenizi belirleyin.`
+    : `${by}, SkyTrack hesabınız (${user.email}) için şifre belirleme bağlantısı gönderdi. Yeni şifrenizi aşağıdaki bağlantıdan belirleyebilirsiniz.`;
+  const validity = `Bağlantı ${days} gün geçerlidir ve yalnızca bir kez kullanılabilir. Giriş yaparken e-posta adresinizi (${user.email}) kullanın.`;
+  const html = layout(`<p style="margin:0 0 8px;font-size:15px">Merhaba ${esc(name)},</p>
+<p style="margin:0 0 8px;font-size:15px">${esc(intro)}</p>
+<p style="margin:0;font-size:13px;color:#6b7280">${esc(validity)}</p>
+${button(link, 'Şifremi belirle')}`);
+  const text = [`Merhaba ${name},`, '', intro, link, '', validity].join('\n');
+  return { subject, html, text };
+}
+
 // tasks: [{ no, gorev, tamamlanmaTarihi, days }] – days > 0 overdue, 0 due today (sorted by caller).
 function buildOverdueMail({ user, tasks, appUrl, redirected }) {
   const late = tasks.filter((t) => t.days > 0).length;
@@ -336,4 +353,4 @@ ${button(link, 'Görevi aç')}`, testNote);
   return { subject, html, text };
 }
 
-module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildOverdueMail, buildCommentMail, buildReminderMail, acsHeaders, uuidFrom, fullName, MailError };
+module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildInviteMail, buildOverdueMail, buildCommentMail, buildReminderMail, acsHeaders, uuidFrom, fullName, MailError };

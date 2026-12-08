@@ -25,6 +25,8 @@
   const commentNotifyUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/comment-notify` : '';
   // Task reminders are stored and mailed by the Azure API.
   const remindersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/reminders` : '';
+  // User management (managers only) is done by the Azure API.
+  const usersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/users` : '';
   const COMMENT_NOTIFY_KEY = 'taskManager.commentNotifyPending';
   const MAX_COMMENT = 600;
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -454,7 +456,7 @@
   } : null;
 
   let data;
-  // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira }]
+  // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira, yonetici }]
   let directory = null;
   let currentUser = null;
   // The signed-in user's pending reminders (see Reminders): taskId -> [{ id, gorevId, zaman, not? }].
@@ -474,7 +476,7 @@
   function setDirectory(users) {
     const list = (Array.isArray(users) ? users : [])
       .filter((u) => u && typeof u === 'object')
-      .map((u) => ({ ad: str(u.ad), soyad: str(u.soyad), kullaniciAdi: str(u.kullaniciAdi), email: str(u.email).toLowerCase(), sira: Number(u.sira) || 0 }))
+      .map((u) => ({ ad: str(u.ad), soyad: str(u.soyad), kullaniciAdi: str(u.kullaniciAdi), email: str(u.email).toLowerCase(), sira: Number(u.sira) || 0, yonetici: u.yonetici === true }))
       .filter((u) => u.kullaniciAdi && u.email)
       .sort((a, b) => a.sira - b.sira || collator.compare(a.kullaniciAdi, b.kullaniciAdi));
     directory = list.length ? list : null;
@@ -2867,7 +2869,14 @@
     sahip: { icon: 'user', text: 'Görevden sorumlu kişi.' },
     durum: { icon: 'status', text: 'Görevin ilerleme durumu. Board sütunları bu sırayla gösterilir.' },
     ortam: { icon: 'server', text: 'Görevin ilgili olduğu ortam.' },
+    kullanicilar: { icon: 'users', text: 'Uygulamaya giriş yapabilen ekip üyeleri.' },
   };
+  // Signed-in mode with the Azure API: the user accounts are a setting too (managed by managers).
+  const USERS_KEY = 'kullanicilar';
+  const usersOn = () => !!usersUrl && !!directory;
+  const isManager = () => !!currentUser && currentUser.yonetici;
+  const settingsKeys = () => (usersOn() ? [...LIST_KEYS, USERS_KEY] : LIST_KEYS);
+  const settingsLabel = (key) => (key === USERS_KEY ? 'Kullanıcılar' : LIST_LABELS[key]);
   const SETTINGS_PREVIEW = 5;
   // key: setting open in the details panel. flash: { key, value, text } row to highlight after the
   // next render. focus: data-focus id of the control to focus after the next render.
@@ -2961,12 +2970,12 @@
     return el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', title, 'aria-label': props['aria-label'] || title, ...props }, icon(name, 'icon-sm'));
   }
 
-  const settingsValues = (key) => (key === 'sahip' && directory ? directory.map((u) => u.kullaniciAdi) : data.lists[key]);
+  const settingsValues = (key) => ((key === 'sahip' || key === USERS_KEY) && directory ? directory.map((u) => u.kullaniciAdi) : data.lists[key]);
 
   // How a value looks on tasks (used as a preview in the settings list).
   function valueChip(key, value) {
     const tone = toneFor(key, value);
-    if (key === 'sahip') return el('span', { class: 'settings-chip' }, buildAvatar(value, 'avatar-sm'), el('span', { textContent: value }));
+    if (key === 'sahip' || key === USERS_KEY) return el('span', { class: 'settings-chip' }, buildAvatar(value, 'avatar-sm'), el('span', { textContent: value }));
     if (key === 'alan') return el('span', { class: `tag tone-${tone}`, textContent: value });
     if (key === 'ortam') return el('span', { class: `env-chip tone-${tone}${value === DEFAULT_ORTAM ? ' is-default' : ''}` }, icon('server', 'icon-sm'), value);
     return el('span', { class: `pill tone-${tone}` }, el('span', { class: `status-dot tone-${tone}`, 'aria-hidden': 'true' }), value);
@@ -2991,7 +3000,7 @@
     const parts = JSON.parse(id);
     const candidates = [id];
     // A control that disappeared or got disabled (e.g. "Yukarı taşı" on the first row) hands focus to its row.
-    if (parts.length === 3) candidates.push(...['up', 'down', 'input', 'usage', 'del'].map((role) => focusId(parts[0], parts[1], role)), focusId(parts[0], 'add'));
+    if (parts.length === 3) candidates.push(...['up', 'down', 'input', 'usage', 'edit', 'del'].map((role) => focusId(parts[0], parts[1], role)), focusId(parts[0], 'add'));
     for (const c of candidates) {
       const node = nodes.find((n) => n.dataset.focus === c && !n.disabled && n.offsetParent !== null);
       if (node) { node.focus(); return; }
@@ -3003,7 +3012,7 @@
       el('span', { class: 'settings-head-name', textContent: 'Ayar' }),
       el('span', { class: 'settings-head-preview', textContent: 'Değerler' }),
       el('span', { class: 'settings-head-count', textContent: 'Adet' }));
-    const rows = LIST_KEYS.map((key) => {
+    const rows = settingsKeys().map((key) => {
       if (loading) {
         return el('li', {}, el('div', { class: 'settings-row is-loading' },
           el('span', { class: 'skeleton settings-icon' }),
@@ -3023,15 +3032,15 @@
       },
         el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon(SETTINGS_INFO[key].icon)),
         el('span', { class: 'settings-row-main' },
-          el('span', { class: 'settings-row-title', textContent: LIST_LABELS[key] }),
+          el('span', { class: 'settings-row-title', textContent: settingsLabel(key) }),
           el('span', { class: 'settings-row-desc', textContent: SETTINGS_INFO[key].text })),
         el('span', { class: 'settings-row-preview', 'aria-hidden': 'true' },
           ...shown.map((v) => valueChip(key, v)),
           values.length > shown.length ? el('span', { class: 'settings-more', textContent: `+${values.length - shown.length}` }) : null),
-        el('span', { class: 'settings-row-count', textContent: `${values.length} değer` }),
+        el('span', { class: 'settings-row-count', textContent: `${values.length} ${key === USERS_KEY ? 'kullanıcı' : 'değer'}` }),
         icon('chevron-right', 'settings-row-chevron')));
     });
-    $('#settings-master').replaceChildren(el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Liste değerleri' }, ...rows)));
+    $('#settings-master').replaceChildren(el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Ayarlar' }, ...rows)));
   }
 
   function openSettingsDetail(key) {
@@ -3045,30 +3054,45 @@
 
   function renderSettingsDetail(key) {
     const panel = $('#settings-detail');
+    if (key === USERS_KEY && !usersOn()) key = settingsUi.key = null;
     $('#settings-view').classList.toggle('has-detail', !!key);
     panel.hidden = !key;
     if (!key) {
       panel.replaceChildren();
       return;
     }
-    const readOnly = key === 'sahip' && !!directory;
+    const users = key === USERS_KEY;
+    const readOnly = (key === 'sahip' && !!directory) || users;
     const note = (iconName, text) => el('p', { class: 'settings-note' }, icon(iconName, 'icon-sm'), el('span', { textContent: text }));
-    const notes = readOnly
-      ? [note('lock', 'Sahip listesi kullanıcı hesaplarından otomatik oluşur; burada değiştirilemez.')]
-      : [note('info', 'Bir değeri yeniden adlandırdığınızda onu kullanan görevler de güncellenir. Görevlerde kullanılan değerler silinemez.')];
+    let notes;
+    if (users) {
+      notes = isManager()
+        ? [note('info', 'Yeni kullanıcı, davet mailindeki bağlantıyla ya da sizin belirlediğiniz şifreyle giriş yapar. Silinen kullanıcının görevleri, yorumları ve zaman girişleri korunur.')]
+        : [note('lock', 'Kullanıcıları yalnızca yöneticiler ekleyebilir, düzenleyebilir ve silebilir.')];
+    } else if (readOnly) {
+      notes = [note('lock', usersOn()
+        ? 'Sahip listesi kullanıcı hesaplarından otomatik oluşur. Kullanıcıları "Kullanıcılar" ayarından yönetin.'
+        : 'Sahip listesi kullanıcı hesaplarından otomatik oluşur; burada değiştirilemez.')];
+    } else {
+      notes = [note('info', 'Bir değeri yeniden adlandırdığınızda onu kullanan görevler de güncellenir. Görevlerde kullanılan değerler silinemez.')];
+    }
     if (key === 'durum') notes.push(note('lock', `"${DONE}" durumu sabittir ve her zaman en sonda yer alır.`));
     if (key === 'ortam') notes.push(note('lock', `Varsayılan "${DEFAULT_ORTAM}" değeri yeni görevlere atanır; değiştirilemez ve silinemez.`));
+    const foot = !readOnly ? [buildAddRow(key)]
+      : users && isManager() ? [el('div', { class: 'settings-detail-foot' },
+        el('button', { type: 'button', class: 'btn btn-primary btn-sm', dataset: { focus: focusId(USERS_KEY, 'add') }, onclick: () => openUserDialog(null) }, icon('plus', 'icon-sm'), 'Kullanıcı ekle'))]
+        : [];
     panel.replaceChildren(
       el('div', { class: 'settings-detail-head' },
         el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon(SETTINGS_INFO[key].icon)),
         el('div', { class: 'settings-detail-heading' },
           el('h2', { id: 'settings-detail-title', tabIndex: -1 },
-            LIST_LABELS[key],
+            settingsLabel(key),
             el('span', { class: 'count-badge', textContent: String(settingsValues(key).length) })),
           el('p', { class: 'settings-detail-desc', textContent: SETTINGS_INFO[key].text })),
         iconButton('x', 'Kapat', { class: 'btn btn-ghost btn-icon settings-detail-close', dataset: { focus: focusId('close') }, onclick: () => openSettingsDetail(null) })),
-      el('div', { class: 'settings-detail-body' }, ...notes, readOnly ? buildUserList() : buildValueList(key)),
-      ...(readOnly ? [] : [buildAddRow(key)]));
+      el('div', { class: 'settings-detail-body' }, ...notes, readOnly ? buildUserList(users && isManager()) : buildValueList(key)),
+      ...foot);
     const flashed = panel.querySelector('.settings-value.is-flashed');
     if (flashed) flashed.scrollIntoView({ block: 'nearest' });
   }
@@ -3197,19 +3221,213 @@
       el('button', { type: 'button', class: 'btn btn-sm', onclick: () => addValue(key, input.value) }, icon('plus', 'icon-sm'), 'Ekle'));
   }
 
-  // Signed-in mode: owners are the user accounts (/users).
-  function buildUserList() {
+  // Signed-in mode: owners are the user accounts (/users). manage: edit/delete buttons (managers).
+  function buildUserList(manage = false) {
+    const key = manage ? USERS_KEY : 'sahip';
+    const flash = settingsUi.flash && settingsUi.flash.key === USERS_KEY ? settingsUi.flash : null;
     return el('ul', { class: 'settings-values', 'aria-label': 'Kullanıcılar' }, ...directory.map((u) => {
       const item = { value: u.kullaniciAdi };
+      const me = !!currentUser && u.email === currentUser.email;
       const usage = usageControl('sahip', item, usageCount('sahip', u.kullaniciAdi));
-      if (usage.matches('button')) usage.dataset.focus = focusId('sahip', u.kullaniciAdi, 'usage');
-      return el('li', { class: 'settings-value settings-user' },
+      if (usage.matches('button')) usage.dataset.focus = focusId(key, u.email, 'usage');
+      const li = el('li', { class: 'settings-value settings-user' },
         buildAvatar(u.kullaniciAdi),
-        el('span', { class: 'settings-user-name' },
+        el('span', { class: 'settings-user-name settings-value-field' },
           el('strong', { textContent: u.kullaniciAdi }),
           el('span', { class: 'settings-user-meta', textContent: `${fullName(u)} · ${u.email}` })),
-        usage);
+        u.yonetici ? el('span', { class: 'badge badge-admin', title: 'Kullanıcı ekleyebilir, düzenleyebilir ve silebilir' }, icon('shield', 'icon-sm'), 'Yönetici') : null,
+        me ? el('span', { class: 'badge badge-me', textContent: 'Siz' }) : null,
+        usage,
+        manage ? el('span', { class: 'settings-actions' },
+          iconButton('pencil', 'Düzenle', { 'aria-label': `${u.kullaniciAdi} kullanıcısını düzenle`, dataset: { focus: focusId(key, u.email, 'edit') }, onclick: () => openUserDialog(u) }),
+          me
+            ? el('span', { class: 'settings-lock', title: 'Kendi hesabınızı silemezsiniz' }, icon('lock', 'icon-sm'))
+            : iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': `${u.kullaniciAdi} kullanıcısını sil`, dataset: { focus: focusId(key, u.email, 'del') }, onclick: () => deleteUser(u) })) : null);
+      if (flash && flash.value === u.email) flashRow(li, flash.text);
+      return li;
     }));
+  }
+
+  // ---------- User management (managers) ----------
+
+  const USER_INVITE_DAYS = 7;
+  const USERNAME_RE = /^[\p{L}\p{N}._-]{2,30}$/u;
+  // email: the user being edited (null = new user).
+  const userDlg = { email: null, busy: false, deleting: false };
+
+  async function userRequest(method, path, body) {
+    let res;
+    try {
+      res = await apiFetch(method, `${usersUrl}${path}`, body);
+    } catch (err) {
+      throw new Error(err instanceof TypeError ? 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.' : err.message);
+    }
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* empty or not JSON */ }
+    if (res.ok) return json || {};
+    const message = json && typeof json.error === 'string' ? json.error : '';
+    // The router's own 404: the API hasn't been updated with user management yet.
+    if (res.status === 404 && (!message || message === 'Not found')) throw new Error('Kullanıcı yönetimi servisi henüz kullanılamıyor.');
+    throw new Error(message || `İstek tamamlanamadı (${res.status}).`);
+  }
+
+  // Applies the user list returned by the API (Sahip list, avatars, settings).
+  function usersChanged(list, flashEmail, flashText) {
+    if (!Array.isArray(list)) return;
+    setDirectory(list);
+    if (applyDirectory()) save(); else persistCloudCache();
+    if (flashEmail) settingsUi.flash = { key: USERS_KEY, value: flashEmail, text: flashText };
+    renderUser();
+    render();
+  }
+
+  const userPwMethod = () => {
+    const checked = $('#um-form').querySelector('input[name="um-pw"]:checked');
+    return checked ? checked.value : '';
+  };
+
+  function updateUserPwField() {
+    const show = userPwMethod() === 'belirle';
+    $('#um-pw-field').hidden = !show;
+    if (!show) $('#um-password').value = '';
+  }
+
+  function setUserError(text) {
+    const box = $('#um-error');
+    box.hidden = !text;
+    box.textContent = text || '';
+  }
+
+  function setUserBusy(busy) {
+    userDlg.busy = busy;
+    const submit = $('#um-form').querySelector('button[type=submit]');
+    submit.disabled = busy;
+    submit.querySelector('.spinner').hidden = !busy;
+    submit.querySelector('.submit-label').textContent = busy ? 'Kaydediliyor…' : (userDlg.email ? 'Kaydet' : 'Ekle');
+  }
+
+  function openUserDialog(u) {
+    if (!usersOn() || !isManager()) return;
+    const editing = !!u;
+    const me = editing && !!currentUser && u.email === currentUser.email;
+    userDlg.email = editing ? u.email : null;
+    $('#um-dialog-title').textContent = editing ? 'Kullanıcıyı düzenle' : 'Kullanıcı ekle';
+    $('#um-dialog-subtitle').textContent = editing ? `@${u.kullaniciAdi} · ${u.email}` : 'Yeni ekip üyesi e-posta adresi ve şifresiyle giriş yapar.';
+    $('#um-email').value = editing ? u.email : '';
+    $('#um-email').disabled = editing;
+    $('#um-email-hint').textContent = editing ? 'E-posta adresi değiştirilemez.' : 'Kullanıcı bu adresle giriş yapar.';
+    $('#um-ad').value = editing ? u.ad : '';
+    $('#um-soyad').value = editing ? u.soyad : '';
+    $('#um-name').value = editing ? u.kullaniciAdi : '';
+    $('#um-name').disabled = editing;
+    $('#um-name-hint').textContent = editing
+      ? 'Kullanıcı adı görevlerde ve kayıtlarda kullanıldığı için değiştirilemez.'
+      : 'Görevlerde sahip olarak ve @etiketlerde görünür. Harf, rakam, nokta, tire ve alt çizgi; sonradan değiştirilemez.';
+    $('#um-admin').checked = editing && u.yonetici;
+    $('#um-admin').disabled = me;
+    $('#um-admin').closest('label').title = me ? 'Kendi yöneticiliğinizi kaldıramazsınız' : '';
+    $('#um-pw-keep-choice').hidden = !editing;
+    $('#um-pw-invite-label').textContent = editing ? 'Şifre belirleme maili gönder' : 'Davet maili gönder';
+    $('#um-pw-invite-hint').textContent = `Kullanıcıya şifresini belirleyeceği bir bağlantı gönderilir (${USER_INVITE_DAYS} gün geçerli).`;
+    const method = editing ? '' : 'davet';
+    $('#um-form').querySelectorAll('input[name="um-pw"]').forEach((r) => { r.checked = r.value === method; });
+    updateUserPwField();
+    setUserError('');
+    setUserBusy(false);
+    $('#um-dialog').showModal();
+    (editing ? $('#um-ad') : $('#um-email')).focus();
+  }
+
+  async function saveUser() {
+    if (userDlg.busy) return;
+    setUserError('');
+    const editing = !!userDlg.email;
+    const fail = (text, field) => { setUserError(text); if (field) field.focus(); };
+    const email = $('#um-email').value.trim().toLowerCase();
+    const ad = $('#um-ad').value.trim();
+    const soyad = $('#um-soyad').value.trim();
+    const kullaniciAdi = $('#um-name').value.trim();
+    const method = userPwMethod();
+    const password = $('#um-password').value;
+    if (!editing && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Geçerli bir e-posta adresi girin.', $('#um-email'));
+    if (!ad) return fail('Ad gerekli.', $('#um-ad'));
+    if (!editing && !USERNAME_RE.test(kullaniciAdi)) return fail('Kullanıcı adı 2–30 karakter olmalı; yalnızca harf, rakam, nokta, tire ve alt çizgi içerebilir.', $('#um-name'));
+    if (!editing && directory && directory.some((u) => sameText(u.kullaniciAdi, kullaniciAdi))) return fail(`"${kullaniciAdi}" kullanıcı adı kullanımda.`, $('#um-name'));
+    if (!editing && !method) return fail('Şifrenin nasıl belirleneceğini seçin.');
+    if (method === 'belirle' && password.length < 6) return fail('Şifre en az 6 karakter olmalı.', $('#um-password'));
+    const body = {
+      ad,
+      soyad,
+      ...(editing ? {} : { email, kullaniciAdi }),
+      ...($('#um-admin').disabled ? {} : { yonetici: $('#um-admin').checked }),
+      ...(method ? { sifreYontemi: method } : {}),
+      ...(method === 'belirle' ? { sifre: password } : {}),
+    };
+    setUserBusy(true);
+    let res;
+    try {
+      res = await userRequest(editing ? 'PATCH' : 'POST', editing ? `/${encodeURIComponent(userDlg.email)}` : '', body);
+    } catch (err) {
+      setUserBusy(false);
+      setUserError(err.message);
+      return;
+    }
+    setUserBusy(false);
+    $('#um-dialog').close();
+    const user = res.user || { ad, soyad, kullaniciAdi, email: userDlg.email || email };
+    const name = fullName(user);
+    settingsUi.focus = focusId(USERS_KEY, user.email, 'edit');
+    usersChanged(res.users, user.email, editing ? 'Kaydedildi' : 'Eklendi');
+    if (res.mailError) {
+      alert(`${name} ${editing ? 'güncellendi' : 'eklendi'}, ancak şifre maili gönderilemedi: ${res.mailError}\n\nKullanıcıyı düzenleyerek maili yeniden gönderebilir ya da şifreyi kendiniz belirleyebilirsiniz.`);
+    } else if (method === 'davet') {
+      toast(`${name} ${editing ? 'güncellendi' : 'eklendi'}. Şifre belirleme maili ${user.email} adresine gönderildi.`);
+    } else if (method === 'belirle') {
+      toast(editing ? `${name} güncellendi. Yeni şifre kaydedildi; kullanıcının açık oturumları kapatıldı.` : `${name} eklendi. Şifreyi kullanıcıya iletmeyi unutmayın.`);
+    } else {
+      toast(`${name} güncellendi.`);
+    }
+  }
+
+  async function deleteUser(u) {
+    if (userDlg.deleting) return;
+    const owned = usageCount('sahip', u.kullaniciAdi);
+    const kept = `${owned ? `Sahibi olduğu ${owned} görev, ` : 'Görevleri, '}yorumları ve zaman girişleri korunur.`;
+    if (!confirm(`${fullName(u)} (${u.email}) silinsin mi?\n\nKullanıcı artık giriş yapamaz. ${kept}`)) return;
+    userDlg.deleting = true;
+    let res;
+    try {
+      res = await userRequest('DELETE', `/${encodeURIComponent(u.email)}`);
+    } catch (err) {
+      alert(`Kullanıcı silinemedi: ${err.message}`);
+      return;
+    } finally {
+      userDlg.deleting = false;
+    }
+    settingsUi.focus = focusId(USERS_KEY, 'add');
+    usersChanged(res.users);
+    toast(`${fullName(u)} silindi.`);
+  }
+
+  function setupUserDialog() {
+    const dlg = $('#um-dialog');
+    $('#um-form').addEventListener('submit', (e) => { e.preventDefault(); saveUser(); });
+    dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { if (!userDlg.busy) dlg.close(); }));
+    dlg.addEventListener('cancel', (e) => { if (userDlg.busy) e.preventDefault(); });
+    $('#um-form').querySelectorAll('input[name="um-pw"]').forEach((r) => r.addEventListener('change', () => {
+      setUserError('');
+      updateUserPwField();
+      if (r.value === 'belirle') $('#um-password').focus();
+    }));
+    for (const id of ['#um-email', '#um-ad', '#um-name', '#um-password']) $(id).addEventListener('input', () => setUserError(''));
+    // The user name defaults to the first name ("Ayşe Yılmaz" -> "Ayşe") until it is edited.
+    let nameEdited = false;
+    $('#um-name').addEventListener('input', () => { nameEdited = !!$('#um-name').value; });
+    $('#um-ad').addEventListener('input', () => {
+      if (userDlg.email || nameEdited) return;
+      $('#um-name').value = ($('#um-ad').value.trim().split(/\s+/)[0] || '').replace(/[^\p{L}\p{N}._-]/gu, '').slice(0, 30);
+    });
+    dlg.addEventListener('close', () => { nameEdited = false; $('#um-password').value = ''; });
   }
   // ---------- Import / Export ----------
 
@@ -3424,7 +3642,7 @@
 
   const isEditing = () => {
     const a = document.activeElement;
-    return !!(a && a.closest && ((a.closest('#task-body, #board-view, #settings-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#ts-dialog').open || $('#reminder-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
+    return !!(a && a.closest && ((a.closest('#task-body, #board-view, #settings-view') && a.matches('input, select, textarea')) || a.closest('dialog, .filter-panel'))) || $('#task-dialog').open || $('#ts-dialog').open || $('#reminder-dialog').open || $('#um-dialog').open || !$('#task-context-menu').hidden || !$('#card-picker').hidden;
   };
 
   function renderWhenIdle() {
@@ -4828,6 +5046,7 @@
     setupMenu('#user-menu', '#btn-user-menu', '#user-menu-list');
     setupTaskContextMenu();
     setupReminderDialog();
+    setupUserDialog();
     setupCardPicker();
     $('#btn-logout').addEventListener('click', logout);
     $('#btn-change-password').addEventListener('click', changePassword);
