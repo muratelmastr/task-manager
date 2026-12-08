@@ -1256,7 +1256,7 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
 @keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
 @keyframes backdrop-in { from { opacity: 0; } }
 
-#task-form { display: flex; flex-direction: column; min-height: 0; }
+.modal > form { display: flex; flex-direction: column; min-height: 0; }
 
 .dialog-header {
   display: flex;
