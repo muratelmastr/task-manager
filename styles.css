@@ -2054,6 +2054,31 @@ button.ts-task:hover .ts-task-title { color: var(--color-primary); text-decorati
 .task-reminders .reminder-list { margin-top: 0; }
 .task-reminders .field-hint { margin: 0; }
 
+/* User management (Ayarlar > Kullanıcılar) */
+.settings-user .badge { flex: none; }
+.badge-admin { color: var(--color-primary); background: var(--color-primary-soft); border-color: var(--color-primary-border); }
+.badge-me { font-weight: 500; }
+.choice-group { min-width: 0; margin-inline: 0; padding: 0; border: 0; }
+.choice-group > legend { margin-bottom: 6px; padding: 0; }
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 8px var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+.choice + .choice { margin-top: 6px; }
+.choice:hover { background: var(--color-surface-muted); }
+.choice:has(input:checked) { background: var(--color-primary-soft); border-color: var(--color-primary-border); }
+.choice input { flex: none; margin: 3px 0 0; accent-color: var(--color-primary); }
+.choice > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choice strong { font-size: var(--font-sm); font-weight: 600; }
+.user-pw-field { margin-top: var(--space-3); }
+#um-dialog .switch .field-hint { font-size: var(--font-xs); }
+
 /* Task details: Süre Girişleri tab (the head row is shared with Hatırlatıcılarım) */
 .task-time-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .task-time-panel .task-time-head { align-items: flex-start; margin-bottom: var(--space-3); }
