@@ -1098,6 +1098,9 @@ body.view-board .app-main { height: 100vh; height: 100dvh; }
 body.view-board .app-main > main { display: flex; flex-direction: column; min-height: 0; }
 body.view-board .board { flex: 1; grid-auto-rows: minmax(0, 1fr); min-height: 280px; }
 body.view-board .board-column { min-height: 0; }
+/* The sidebar's cloud status already shows sync state; give the footer's room to the columns.
+   Keep it only for the local-mode "take a backup" warning. */
+body.view-board .app-footer:not(:has(#backup-info.warn)) { display: none; }
 body.view-board .board-cards {
   min-height: 0;
   /* Room for card shadows, hover lift and focus rings inside the scroll area */
