@@ -1093,6 +1093,21 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
   border-radius: var(--radius-md);
 }
 
+/* Board fills the viewport; the page stays put and each column scrolls its own cards. */
+body.view-board .app-main { height: 100vh; height: 100dvh; }
+body.view-board .app-main > main { display: flex; flex-direction: column; min-height: 0; }
+body.view-board .board { flex: 1; grid-auto-rows: minmax(0, 1fr); min-height: 280px; }
+body.view-board .board-column { min-height: 0; }
+body.view-board .board-cards {
+  min-height: 0;
+  /* Room for card shadows, hover lift and focus rings inside the scroll area */
+  margin: -4px calc(-1 * var(--space-1)) 0;
+  padding: 4px var(--space-1) var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 .card {
   position: relative;
   display: flex;
