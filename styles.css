@@ -1105,8 +1105,9 @@ body.view-board .board-cards {
   padding: 4px var(--space-1) var(--space-1);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
+body.view-board .board-cards::-webkit-scrollbar { display: none; }
 
 .card {
   position: relative;
