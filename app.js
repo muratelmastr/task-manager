@@ -1159,11 +1159,16 @@
     window.addEventListener('blur', () => closeCardPicker());
   }
 
-  function buildColumnHeader(status, count) {
+  function buildColumnHeader(status, count, toggle = null) {
     return el('h3', { class: 'board-column-header' },
       el('span', { class: `status-dot tone-${toneFor('durum', status)}`, 'aria-hidden': 'true' }),
       el('span', { class: 'board-column-title', textContent: status }),
-      el('span', { class: 'count-badge', textContent: String(count) }));
+      el('span', { class: 'count-badge', textContent: String(count) }),
+      toggle);
+  }
+
+  function doneToggleButton(label, ariaLabel, onclick) {
+    return el('button', { type: 'button', class: 'btn btn-link board-column-toggle', textContent: label, 'aria-label': ariaLabel, onclick });
   }
 
   function buildColumn(status, tasks) {
@@ -1171,38 +1176,25 @@
     const doneHidden = status === DONE && !showDone;
     const cards = el('div', { class: 'board-cards' });
     let count = tasks.length;
+    let toggle = null;
 
     cards.append(...tasks.map(buildCard));
     if (status === DONE && showDone && ui.showCompleted && tasks.length > 0) {
-      cards.prepend(el('p', { class: 'board-note' },
-        icon('eye', 'icon-sm'),
-        el('span', {}, 'Tamamlanan görevler gösteriliyor. ',
-          el('button', {
-            type: 'button',
-            class: 'btn btn-link',
-            textContent: 'Gizle',
-            onclick: () => { ui.showCompleted = false; resetPinned(); render(); },
-          }))));
+      toggle = doneToggleButton('Gizle', 'Tamamlanan görevleri gizle',
+        () => { ui.showCompleted = false; resetPinned(); render(); });
     }
     if (doneHidden) {
       const hiddenTasks = data.tasks.filter((t) => t.durum === DONE && !ui.pinned.has(t.id) && matchesFilters(t, { includeDone: true }));
       count += hiddenTasks.length;
       if (hiddenTasks.length > 0) {
-        cards.append(el('p', { class: 'board-note' },
-          icon('eye-off', 'icon-sm'),
-          el('span', {}, `${hiddenTasks.length} tamamlanan görev gizli. `,
-            el('button', {
-              type: 'button',
-              class: 'btn btn-link',
-              textContent: 'Göster',
-              onclick: () => { ui.showCompleted = true; render(); },
-            }))));
+        toggle = doneToggleButton('Göster', `${hiddenTasks.length} tamamlanan görevi göster`,
+          () => { ui.showCompleted = true; render(); });
       }
     }
     if (count === 0) cards.append(el('p', { class: 'board-note board-empty' }, icon('inbox', 'icon-sm'), 'Görev yok'));
 
     const column = el('section', { class: 'board-column', dataset: { status }, 'aria-label': status },
-      buildColumnHeader(status, count),
+      buildColumnHeader(status, count, toggle),
       cards);
 
     column.addEventListener('dragover', (e) => {
