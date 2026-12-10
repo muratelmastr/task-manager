@@ -1072,6 +1072,8 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
   box-shadow: var(--shadow-sm);
 }
 
+.board-column-toggle { height: 22px; font-size: var(--font-sm); }
+
 .board-cards { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 64px; }
 
 .board-note {
@@ -1085,7 +1087,6 @@ body.is-dragging .board-column { border-color: var(--color-border-strong); borde
   text-align: center;
   color: var(--color-text-muted);
 }
-.board-note .btn-link { font-size: inherit; }
 .board-empty {
   flex: 1;
   max-height: 120px;
