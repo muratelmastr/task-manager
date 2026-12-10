@@ -521,7 +521,7 @@
     search: '',
     filters: emptyFilters(), // selected values per list; empty = all
     due: null, // 'red' (kritik) | 'yellow' (yaklaşan) | null
-    sort: { key: 'tamamlanmaTarihi', dir: 1 },
+    sort: { key: 'no', dir: -1 }, // newest task (highest number) first
     pinned: new Set(), // newly added rows stay visible and on top until filters/sorting change
     loadingShown: false,
   };
