@@ -517,7 +517,7 @@
       return v === 'board' || v === 'report' || v === 'settings' || (v === 'timesheet' && timesheetEnabled) ? v : 'list';
     })(),
     shownCount: 0,
-    showCompleted: false,
+    showCompleted: true,
     search: '',
     filters: emptyFilters(), // selected values per list; empty = all
     due: null, // 'red' (kritik) | 'yellow' (yaklaşan) | null
@@ -2712,7 +2712,7 @@
   }
 
   function hasActiveFilters() {
-    return !!(ui.search.trim() || ui.showCompleted || ui.due || activeFilterKeys().some((k) => ui.filters[k].length));
+    return !!(ui.search.trim() || !ui.showCompleted || ui.due || activeFilterKeys().some((k) => ui.filters[k].length));
   }
 
   const isMyTasks = () => !!currentUser && ui.filters.sahip.length === 1 && ui.filters.sahip[0] === currentUser.kullaniciAdi;
@@ -5129,7 +5129,7 @@
       ui.search = '';
       ui.filters = emptyFilters();
       ui.due = null;
-      ui.showCompleted = false;
+      ui.showCompleted = true;
       resetPinned();
       render();
       $('#search').focus();
