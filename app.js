@@ -3188,7 +3188,44 @@
         el('span', { class: 'settings-row-count', textContent: `${values.length} ${key === USERS_KEY ? 'kullanıcı' : 'değer'}` }),
         icon('chevron-right', 'settings-row-chevron')));
     });
-    $('#settings-master').replaceChildren(el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Ayarlar' }, ...rows)));
+    $('#settings-master').replaceChildren(
+      buildAppearanceCard(),
+      el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Ayarlar' }, ...rows)));
+  }
+
+  // Personal color theme (theme.js); stored in this browser, not in the shared data.
+  const THEME_OPTIONS = [
+    { value: 'system', label: 'Sistem', icon: 'monitor' },
+    { value: 'light', label: 'Açık', icon: 'sun' },
+    { value: 'dark', label: 'Koyu', icon: 'moon' },
+  ];
+
+  function buildAppearanceCard() {
+    const current = window.appTheme ? window.appTheme.choice() : 'system';
+    const options = THEME_OPTIONS.map((o) => el('label', { class: 'segmented-option' },
+      el('input', {
+        type: 'radio',
+        name: 'theme-choice',
+        value: o.value,
+        checked: o.value === current,
+        dataset: { focus: focusId('theme', o.value) },
+        onchange: () => window.appTheme && window.appTheme.set(o.value),
+      }),
+      icon(o.icon, 'icon-sm'),
+      el('span', { textContent: o.label })));
+    return el('div', { class: 'settings-card appearance-card' },
+      el('div', { class: 'settings-section-head', textContent: 'Görünüm' }),
+      el('div', { class: 'appearance-row' },
+        el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon('moon')),
+        el('span', { class: 'settings-row-main' },
+          el('span', { class: 'settings-row-title', id: 'theme-choice-label', textContent: 'Tema' }),
+          el('span', { class: 'appearance-desc', textContent: 'Sistem seçeneği cihazınızın açık/koyu ayarını izler. Seçiminiz yalnızca sizin için, bu tarayıcıda geçerlidir.' })),
+        el('div', { class: 'segmented', role: 'radiogroup', 'aria-labelledby': 'theme-choice-label' }, ...options)));
+  }
+  if (window.appTheme) {
+    window.appTheme.onChange((theme, choice) => {
+      for (const r of document.querySelectorAll('input[name="theme-choice"]')) r.checked = r.value === choice;
+    });
   }
 
   function openSettingsDetail(key) {
@@ -5045,7 +5082,7 @@
     report: ['Görevler', 'Rapor'],
     'timesheet:entries': ['Aktiviteler', 'Girişler'],
     'timesheet:report': ['Aktiviteler', 'Rapor'],
-    settings: ['Ayarlar', 'Liste değerleri'],
+    settings: ['Ayarlar', 'Görünüm ve listeler'],
   };
 
   function renderNav() {
