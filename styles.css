@@ -1907,7 +1907,7 @@ body.auth-locked > :not(#login-screen):not(svg):not(.toast) { display: none !imp
 .btn-toggle[aria-pressed="true"] { color: var(--color-primary-hover); background: var(--color-primary-soft); border-color: var(--color-primary-border); }
 
 /* ==========================================================================
-   Timesheet
+   Aktiviteler
    ========================================================================== */
 body.view-timesheet .toolbar, body.view-timesheet .summary-bar,
 body.view-report .toolbar, body.view-report .summary-bar { display: none; }

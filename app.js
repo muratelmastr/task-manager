@@ -1282,7 +1282,7 @@
 
   let editingTask = null;
   let savingTask = false;
-  let timesheet = null; // Timesheet module (signed-in mode)
+  let timesheet = null; // Aktiviteler module (signed-in mode)
   let report = null; // Görev raporu module
   let taskTimeToken = 0;
   let taskTimeShown = null; // task id whose entries the Süre Girişleri tab currently shows
@@ -4729,7 +4729,7 @@
       del.disabled = done;
       del.title = done ? 'Tamamlanan görevler silinemez' : '';
     }
-    // Zaman Gir needs the Timesheet (signed-in mode) and follows the same rule as the task details button.
+    // Zaman Gir needs Aktiviteler (signed-in mode) and follows the same rule as the task details button.
     const time = $('#ctx-time');
     time.hidden = !task || !timesheet;
     if (!time.hidden) {
@@ -5025,8 +5025,8 @@
     list: ['Görevler', 'Liste'],
     board: ['Görevler', 'Board'],
     report: ['Görevler', 'Rapor'],
-    'timesheet:entries': ['Timesheet', 'Girişler'],
-    'timesheet:report': ['Timesheet', 'Rapor'],
+    'timesheet:entries': ['Aktiviteler', 'Girişler'],
+    'timesheet:report': ['Aktiviteler', 'Rapor'],
     settings: ['Ayarlar', 'Liste değerleri'],
   };
 
@@ -5040,7 +5040,6 @@
     });
     const [section, title] = PAGE_TITLES[key];
     $('#page-section').textContent = section;
-    $('#page-section').lang = section === 'Timesheet' ? 'en' : '';
     $('#page-title').textContent = title;
     document.title = `${title} · ${section} – SkyTrack`;
     $('#btn-add').hidden = ui.view === 'timesheet' || ui.view === 'report' || ui.view === 'settings';

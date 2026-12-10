@@ -1,4 +1,4 @@
-// Timesheet: time entries per task and reports (signed-in shared database only).
+// Aktiviteler: time entries per task and reports (signed-in shared database only).
 // Data: /timesheets/{id} = { gorevId, kullanici, tarih (YYYY-MM-DD), gun (days since 1970-01-01),
 //         saat, not?, gorevNo?, gorevAdi, alan, createdAt, updatedAt }
 // gorevNo/gorevAdi/alan are a snapshot of the task so reports stay readable if the task changes.
@@ -610,7 +610,7 @@
       add('Gün', [['Efor Tarihi', ...D.people.map((u) => app.fullNameOf(u)), 'Toplam'],
         ...D.days.map((day) => [day, ...D.people.map((u) => D.cell(day, u)), D.dayTotal(day)]),
         ['Toplam', ...D.people.map((u) => D.personTotal(u)), D.total]], [12, ...D.people.map(() => 16), 10]);
-      XLSX.writeFile(wb, `timesheet-${from}_${to}.xlsx`);
+      XLSX.writeFile(wb, `aktiviteler-${from}_${to}.xlsx`);
     }
 
     // ---------- Entry dialog ----------
