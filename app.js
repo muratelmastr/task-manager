@@ -209,22 +209,50 @@
     const s = String(src || '').replace(/\s+/g, '');
     return IMAGE_SRC_RE.test(s) ? s : '';
   };
+  // Plain-text web addresses become links; trailing punctuation and an unbalanced ")" stay outside.
+  const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+  function linkifyText(text) {
+    const parts = [];
+    let last = 0;
+    for (const m of text.matchAll(URL_RE)) {
+      let url = m[0].replace(/[.,;:!?'"]+$/, '');
+      while (url.endsWith(')') && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) url = url.slice(0, -1);
+      url = url.replace(/[.,;:!?'"]+$/, '');
+      const href = safeHref(/^www\./i.test(url) ? `https://${url}` : url);
+      if (!href || /^(https?:\/\/|www\.)$/i.test(url)) continue;
+      if (m.index > last) parts.push(text.slice(last, m.index));
+      const a = document.createElement('a');
+      a.setAttribute('href', href);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+      a.textContent = url;
+      parts.push(a);
+      last = m.index + url.length;
+    }
+    if (last < text.length) parts.push(text.slice(last));
+    return parts;
+  }
   const hasContent = (node) => !!(node.textContent.trim() || node.querySelector('img'));
   const descriptionTextLength = (html) => html.replace(/src="data:[^"]*"/g, 'src=""').length;
 
   // Whitelist sanitizer: parses in an inert document, rebuilds only allowed elements without attributes
-  // (links keep a checked href). Used on paste, before saving and before rendering.
+  // (links keep a checked href; bare URLs outside links/code become links). Used on paste, before
+  // saving and before rendering.
   function sanitizeHtml(html) {
     if (!html) return '';
     const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
     const out = document.createElement('div');
-    const copy = (src, dest) => {
+    const copy = (src, dest, plain = false) => {
       for (const node of src.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE) { dest.append(node.nodeValue); continue; }
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (plain) dest.append(node.nodeValue);
+          else dest.append(...linkifyText(node.nodeValue));
+          continue;
+        }
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         const tag = RICH_ALIASES[node.tagName] || node.tagName;
         if (RICH_DROP.has(tag)) continue;
-        if (!RICH_TAGS.has(tag)) { copy(node, dest); continue; }
+        if (!RICH_TAGS.has(tag)) { copy(node, dest, plain); continue; }
         const elx = document.createElement(tag);
         if (tag === 'IMG') {
           const src = safeImageSrc(node.getAttribute('src'));
@@ -236,12 +264,12 @@
         }
         if (tag === 'A') {
           const href = safeHref(node.getAttribute('href'));
-          if (!href) { copy(node, dest); continue; }
+          if (!href) { copy(node, dest, plain); continue; }
           elx.setAttribute('href', href);
           elx.setAttribute('target', '_blank');
           elx.setAttribute('rel', 'noopener noreferrer');
         }
-        copy(node, elx);
+        copy(node, elx, plain || tag === 'A' || tag === 'CODE' || tag === 'PRE');
         dest.append(elx);
       }
     };
@@ -1858,10 +1886,13 @@
       const images = [...cd.files].filter(isImageFile);
       if (images.length && !plain.trim()) { insertImages(images, rangeInEditor()); return; }
       const html = cd.getData('text/html');
+      const pastedLink = /^\S+$/.test(plain.trim()) ? linkifyText(plain.trim()) : [];
       if (html) {
         let clean = sanitizeHtml(html) || '';
         if (!imagesEnabled) clean = clean.replace(/<img [^>]*>/g, '');
         document.execCommand('insertHTML', false, clean);
+      } else if (pastedLink.length === 1 && pastedLink[0].nodeName === 'A') {
+        document.execCommand('insertHTML', false, pastedLink[0].outerHTML);
       } else document.execCommand('insertText', false, plain);
     });
     editor.addEventListener('dragover', (e) => {
@@ -1879,11 +1910,16 @@
       if (images.length) insertImages(images, rangeFromPoint(e.clientX, e.clientY));
     });
     editor.addEventListener('input', () => editor.classList.toggle('is-empty', !hasContent(editor) && !editor.querySelector('li')));
-    // Links open in a new tab with Ctrl/Cmd+click (a plain click places the caret); images open large.
+    // Links open in a new tab on click (dragging over them still selects text); images open large.
     editor.addEventListener('click', (e) => {
       if (e.target.tagName === 'IMG') { openImageDialog(e.target); return; }
       const a = e.target.closest('a');
-      if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); }
+      if (!a || !editor.contains(a) || e.button !== 0) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const href = safeHref(a.getAttribute('href'));
+      if (href) window.open(href, '_blank', 'noopener');
     });
     document.addEventListener('selectionchange', updateToolbarState);
     try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* not supported */ }

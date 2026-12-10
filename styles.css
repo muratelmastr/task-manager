@@ -1473,7 +1473,7 @@ body.view-board .board-cards::-webkit-scrollbar { display: none; }
 .rte-content blockquote { margin: 0 0 .6em; padding: 2px 0 2px var(--space-3); color: var(--color-text-secondary); border-left: 3px solid var(--color-border-strong); }
 .rte-content pre, .rte-content code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
 .rte-content pre { margin: 0 0 .6em; padding: var(--space-2) var(--space-3); white-space: pre-wrap; background: var(--color-surface-hover); border-radius: var(--radius-sm); }
-.rte-content a { color: var(--color-primary); }
+.rte-content a { color: var(--color-primary); cursor: pointer; }
 .rte-content img {
   display: inline-block;
   max-width: 100%;
