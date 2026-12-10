@@ -517,11 +517,11 @@
       return v === 'board' || v === 'report' || v === 'settings' || (v === 'timesheet' && timesheetEnabled) ? v : 'list';
     })(),
     shownCount: 0,
-    showCompleted: false,
+    showCompleted: true,
     search: '',
     filters: emptyFilters(), // selected values per list; empty = all
     due: null, // 'red' (kritik) | 'yellow' (yaklaşan) | null
-    sort: { key: 'tamamlanmaTarihi', dir: 1 },
+    sort: { key: 'no', dir: -1 }, // newest task (highest number) first
     pinned: new Set(), // newly added rows stay visible and on top until filters/sorting change
     loadingShown: false,
   };
@@ -548,10 +548,11 @@
     return { alan: [], sahip: [], durum: [] };
   }
 
-  // Board columns are the statuses, so the Durum filter is hidden and ignored there.
+  // Board columns are the statuses, so the Durum filter is hidden and ignored there; so are the kritik/yaklaşan chips.
   const activeFilterKeys = () => (ui.view === 'board' ? FILTER_KEYS.filter((k) => k !== 'durum') : FILTER_KEYS);
   const statusFilter = () => (ui.view === 'board' ? [] : ui.filters.durum);
   const doneFiltered = () => statusFilter().includes(DONE);
+  const dueFilter = () => (ui.view === 'board' ? null : ui.due);
 
   function matchesFilters(t, { includeDone = false } = {}) {
     const showDone = includeDone || ui.showCompleted || doneFiltered();
@@ -559,7 +560,8 @@
     for (const key of activeFilterKeys()) {
       if (ui.filters[key].length && !ui.filters[key].includes(t[key])) return false;
     }
-    if (ui.due && dueInfo(t).level !== ui.due) return false;
+    const due = dueFilter();
+    if (due && dueInfo(t).level !== due) return false;
     const q = ui.search.trim().toLocaleLowerCase('tr');
     if (q) {
       const hay = [t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, taskNoLabel(t)].join(' ').toLocaleLowerCase('tr');
@@ -633,24 +635,12 @@
     document.body.classList.toggle('view-report', view === 'report');
     document.body.classList.toggle('view-board', view === 'board');
     document.body.classList.toggle('view-settings', view === 'settings');
-    placeSummaryBar(view === 'board');
     renderNav();
     if (view === 'board') renderBoard();
     else if (view === 'timesheet') { if (timesheet) timesheet.render(); }
     else if (view === 'report') { ui.loadingShown = isInitialLoading(); report.render(); }
     else if (view === 'settings') renderSettings();
     else renderTable();
-  }
-
-  // Board: the kritik/yaklaşan chips sit inline next to the filters to save vertical space.
-  function placeSummaryBar(inToolbar) {
-    const bar = $('.summary-bar');
-    const clear = $('#btn-clear-filters');
-    if (inToolbar) {
-      if (bar.nextElementSibling !== clear) clear.before(bar);
-    } else if ($('.toolbar').nextElementSibling !== bar) {
-      $('.toolbar').after(bar);
-    }
   }
 
   function renderFilterOptions() {
@@ -2712,7 +2702,7 @@
   }
 
   function hasActiveFilters() {
-    return !!(ui.search.trim() || ui.showCompleted || ui.due || activeFilterKeys().some((k) => ui.filters[k].length));
+    return !!(ui.search.trim() || !ui.showCompleted || dueFilter() || activeFilterKeys().some((k) => ui.filters[k].length));
   }
 
   const isMyTasks = () => !!currentUser && ui.filters.sahip.length === 1 && ui.filters.sahip[0] === currentUser.kullaniciAdi;
@@ -5129,7 +5119,7 @@
       ui.search = '';
       ui.filters = emptyFilters();
       ui.due = null;
-      ui.showCompleted = false;
+      ui.showCompleted = true;
       resetPinned();
       render();
       $('#search').focus();
