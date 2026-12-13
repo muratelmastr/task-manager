@@ -3,8 +3,8 @@
 // User management (Ayarlar > Kullanıcılar). Only managers (/users/<key>/yonetici = true) may call it;
 // the first manager is set with tools/users.js. /users stays read-only through the /db API.
 //   GET    /users                 -> { users }
-//   POST   /users                 { email, ad, soyad?, kullaniciAdi, yonetici?, sifreYontemi, sifre? } -> { user, users, mailError? }
-//   PATCH  /users/<email>         { ad?, soyad?, yonetici?, sifreYontemi?, sifre? }                   -> { user, users, mailError? }
+//   POST   /users                 { email, ad, soyad?, kullaniciAdi, yonetici?, atanabilir?, sifreYontemi, sifre? } -> { user, users, mailError? }
+//   PATCH  /users/<email>         { ad?, soyad?, yonetici?, atanabilir?, sifreYontemi?, sifre? }                   -> { user, users, mailError? }
 //   DELETE /users/<email>                                                                            -> { users }
 // sifreYontemi: 'davet' mails a link to set the password (valid INVITE_DAYS days),
 //               'belirle' sets the password given in sifre (signs out the user's open sessions).
@@ -22,7 +22,7 @@ const USERNAME_RE = /^[\p{L}\p{N}._-]{2,30}$/u;
 
 const bad = (error, status = 400) => ({ status, body: { error } });
 const usersOf = (root) => Object.values(isObject(root.users) ? root.users : {}).filter((u) => isObject(u) && u.kullaniciAdi && u.email);
-const view = (u) => ({ ad: u.ad || '', soyad: u.soyad || '', kullaniciAdi: u.kullaniciAdi, email: String(u.email).toLowerCase(), sira: u.sira || 0, ...(u.yonetici === true ? { yonetici: true } : {}) });
+const view = (u) => ({ ad: u.ad || '', soyad: u.soyad || '', kullaniciAdi: u.kullaniciAdi, email: String(u.email).toLowerCase(), sira: u.sira || 0, ...(u.yonetici === true ? { yonetici: true } : {}), ...(u.atanabilir === false ? { atanabilir: false } : {}) });
 const listOf = (root) => usersOf(root).map(view).sort((a, b) => a.sira - b.sira || a.kullaniciAdi.localeCompare(b.kullaniciAdi, 'tr'));
 const sameName = (a, b) => String(a).toLocaleLowerCase('tr') === String(b).toLocaleLowerCase('tr');
 const text = (v) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '');
@@ -52,6 +52,7 @@ function checkNames(b, partial) {
   }
   if (b.soyad !== undefined && text(b.soyad).length > MAX_NAME) return `Soyad en fazla ${MAX_NAME} karakter olabilir.`;
   if (b.yonetici !== undefined && typeof b.yonetici !== 'boolean') return 'Geçersiz yönetici değeri.';
+  if (b.atanabilir !== undefined && typeof b.atanabilir !== 'boolean') return 'Geçersiz atama yapılabilir değeri.';
   return '';
 }
 
@@ -110,6 +111,7 @@ async function handleUsers(deps, { method, target, email, body }) {
           email: addr,
           sira: Math.max(0, ...all.map((u) => Number(u.sira) || 0)) + 1,
           ...(b.yonetici === true ? { yonetici: true } : {}),
+          ...(b.atanabilir === false ? { atanabilir: false } : {}),
         };
         cur.users[userKey(addr)] = user;
         return cur;
@@ -139,6 +141,8 @@ async function handleUsers(deps, { method, target, email, body }) {
         if (b.soyad !== undefined) u.soyad = text(b.soyad);
         if (b.yonetici === true) u.yonetici = true;
         else if (b.yonetici === false) delete u.yonetici;
+        if (b.atanabilir === false) u.atanabilir = false;
+        else if (b.atanabilir === true) delete u.atanabilir;
         user = { ...u };
         return cur;
       });

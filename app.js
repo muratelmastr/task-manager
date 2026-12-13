@@ -484,7 +484,7 @@
   } : null;
 
   let data;
-  // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira, yonetici }]
+  // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira, yonetici, atanabilir }]
   let directory = null;
   let currentUser = null;
   // The signed-in user's pending reminders (see Reminders): taskId -> [{ id, gorevId, zaman, not? }].
@@ -504,7 +504,7 @@
   function setDirectory(users) {
     const list = (Array.isArray(users) ? users : [])
       .filter((u) => u && typeof u === 'object')
-      .map((u) => ({ ad: str(u.ad), soyad: str(u.soyad), kullaniciAdi: str(u.kullaniciAdi), email: str(u.email).toLowerCase(), sira: Number(u.sira) || 0, yonetici: u.yonetici === true }))
+      .map((u) => ({ ad: str(u.ad), soyad: str(u.soyad), kullaniciAdi: str(u.kullaniciAdi), email: str(u.email).toLowerCase(), sira: Number(u.sira) || 0, yonetici: u.yonetici === true, atanabilir: u.atanabilir !== false }))
       .filter((u) => u.kullaniciAdi && u.email)
       .sort((a, b) => a.sira - b.sira || collator.compare(a.kullaniciAdi, b.kullaniciAdi));
     directory = list.length ? list : null;
@@ -521,18 +521,19 @@
     return aliases.filter(Boolean);
   }
 
-  // The Sahip list mirrors the user directory; owner names that unambiguously belong to a
-  // user are rewritten to their user name. Returns true when anything changed.
+  // The Sahip list mirrors assignable users in the directory; owner names that unambiguously
+  // belong to a user are rewritten to their user name. Returns true when anything changed.
   function applyDirectory() {
     if (!directory) return false;
     let changed = false;
-    const names = directory.map((u) => u.kullaniciAdi);
+    const names = directory.filter((u) => u.atanabilir).map((u) => u.kullaniciAdi);
     if (data.lists.sahip.join('\n') !== names.join('\n')) {
       data.lists.sahip = names;
       changed = true;
     }
+    const allNames = directory.map((u) => u.kullaniciAdi);
     for (const t of data.tasks) {
-      if (!t.sahip || names.includes(t.sahip)) continue;
+      if (!t.sahip || allNames.includes(t.sahip)) continue;
       const matches = directory.filter((u) => ownerAliases(u).some((a) => sameText(a, t.sahip)));
       if (matches.length === 1 && applyChange(t, 'sahip', matches[0].kullaniciAdi)) changed = true;
     }
@@ -673,13 +674,17 @@
 
   function renderFilterOptions() {
     for (const key of FILTER_KEYS) {
-      const values = data.lists[key];
+      const base = data.lists[key];
+      const extra = key === 'sahip'
+        ? ui.filters[key].filter((v) => !base.includes(v) && ((currentUser && v === currentUser.kullaniciAdi) || usageCount('sahip', v) > 0))
+        : [];
+      const values = [...base, ...extra];
       ui.filters[key] = values.filter((v) => ui.filters[key].includes(v)); // list order, drop removed values
       const panel = $(`#filter-${key}-panel`);
       const active = document.activeElement;
       const focused = panel.contains(active) && active.tagName === 'INPUT' ? active.value : null;
-      const option = (value, label, extra = {}) => el('label', { class: 'filter-option' },
-        el('input', { type: 'checkbox', value, ...extra }),
+      const option = (value, label, extraProps = {}) => el('label', { class: 'filter-option' },
+        el('input', { type: 'checkbox', value, ...extraProps }),
         el('span', { textContent: label }));
       panel.replaceChildren(
         option('', 'Tümü', { dataset: { all: '1' } }),
@@ -712,7 +717,8 @@
     if ((key !== 'durum' && key !== 'ortam') || !value) select.append(el('option', { value: '', textContent: emptyLabel }));
     for (const v of data.lists[key]) select.append(el('option', { value: v, textContent: v }));
     if (value && !data.lists[key].includes(value)) {
-      select.append(el('option', { value, textContent: `${value} (listede yok)` }));
+      const label = key === 'sahip' && userByName(value) ? value : `${value} (listede yok)`;
+      select.append(el('option', { value, textContent: label }));
     }
     select.value = value || '';
   }
@@ -1095,7 +1101,10 @@
     // Alan is required and Ortam always has a value, so they have no empty choice (same as the details dialog).
     if (field === 'sahip') options.unshift({ value: '', label: 'Atanmamış', lead: lead('') });
     const current = task[field];
-    if (current && !data.lists[field].includes(current)) options.push({ value: current, label: `${current} (listede yok)`, lead: lead(current) });
+    if (current && !data.lists[field].includes(current)) {
+      const label = field === 'sahip' && userByName(current) ? `${current} (atama dışı)` : `${current} (listede yok)`;
+      options.push({ value: current, label, lead: lead(current) });
+    }
     return options;
   }
 
@@ -2746,7 +2755,7 @@
   function toggleMyTasks() {
     if (!currentUser) return;
     ui.filters.sahip = isMyTasks() ? [] : [currentUser.kullaniciAdi];
-    syncFilterControl('sahip');
+    renderFilterOptions();
     resetPinned();
     renderView();
     renderSummary();
@@ -2808,7 +2817,10 @@
   function onFieldChange(task, field, value, tr) {
     const previousSahip = task.sahip;
     if (!applyChange(task, field, value)) return;
-    if (field === 'sahip') markAssignment(task, previousSahip);
+    if (field === 'sahip') {
+      markAssignment(task, previousSahip);
+      fillOptions(tr.querySelector('select.cell-sahip'), 'sahip', task.sahip, EMPTY_LABELS.sahip);
+    }
     save();
 
     if (field === 'durum' && value === DONE && isHiddenWhenDone()) {
@@ -2829,7 +2841,7 @@
       id: uid(),
       alan: ui.filters.alan[0] || '',
       gorev: '',
-      sahip: ui.filters.sahip[0] || '',
+      sahip: data.lists.sahip.includes(ui.filters.sahip[0]) ? ui.filters.sahip[0] : '',
       durum: statusFilter().find((s) => s !== DONE) || firstOpenStatus(),
       oncelik: DEFAULT_PRIORITY,
       ortam: DEFAULT_ORTAM,
@@ -3016,7 +3028,7 @@
     sahip: { icon: 'user', text: 'Görevden sorumlu kişi.' },
     durum: { icon: 'status', text: 'Görevin ilerleme durumu. Board sütunları bu sırayla gösterilir.' },
     ortam: { icon: 'server', text: 'Görevin ilgili olduğu ortam.' },
-    kullanicilar: { icon: 'users', text: 'Uygulamaya giriş yapabilen ekip üyeleri; görevlere sahip olarak atanırlar.' },
+    kullanicilar: { icon: 'users', text: 'Uygulamaya giriş yapabilen ekip üyeleri; atama yapılabilir olanlar görevlerde sahip olarak seçilebilir.' },
   };
   // Signed-in mode with the Azure API: the user accounts are a setting too (managed by managers).
   // They replace the Sahip row: the Sahip list is the user names and still backs task owners.
@@ -3416,10 +3428,12 @@
       const li = el('li', { class: 'settings-value settings-user' },
         buildAvatar(u.kullaniciAdi),
         el('span', { class: 'settings-user-name settings-value-field' },
-          el('strong', { textContent: u.kullaniciAdi }),
+          el('span', { class: 'settings-user-head' },
+            el('strong', { textContent: u.kullaniciAdi }),
+            u.yonetici ? el('span', { class: 'badge badge-admin', title: 'Kullanıcı ekleyebilir, düzenleyebilir ve silebilir' }, icon('shield', 'icon-sm'), 'Yönetici') : null,
+            me ? el('span', { class: 'badge badge-me', textContent: 'Siz' }) : null,
+            !u.atanabilir ? el('span', { class: 'badge badge-muted', title: 'Görevlerde sahip olarak seçilemez', textContent: 'Atama dışı' }) : null),
           el('span', { class: 'settings-user-meta', textContent: `${fullName(u)} · ${u.email}` })),
-        u.yonetici ? el('span', { class: 'badge badge-admin', title: 'Kullanıcı ekleyebilir, düzenleyebilir ve silebilir' }, icon('shield', 'icon-sm'), 'Yönetici') : null,
-        me ? el('span', { class: 'badge badge-me', textContent: 'Siz' }) : null,
         usage,
         manage ? el('span', { class: 'settings-actions' },
           iconButton('pencil', 'Düzenle', { 'aria-label': `${u.kullaniciAdi} kullanıcısını düzenle`, dataset: { focus: focusId(key, u.email, 'edit') }, onclick: () => openUserDialog(u) }),
@@ -3506,6 +3520,7 @@
     $('#um-name-hint').textContent = editing
       ? 'Kullanıcı adı görevlerde ve kayıtlarda kullanıldığı için değiştirilemez.'
       : 'Görevlerde sahip olarak ve @etiketlerde görünür. Harf, rakam, nokta, tire ve alt çizgi; sonradan değiştirilemez.';
+    $('#um-assignable').checked = !editing || u.atanabilir;
     $('#um-admin').checked = editing && u.yonetici;
     $('#um-admin').disabled = me;
     $('#um-admin').closest('label').title = me ? 'Kendi yöneticiliğinizi kaldıramazsınız' : '';
@@ -3541,6 +3556,7 @@
     const body = {
       ad,
       soyad,
+      atanabilir: $('#um-assignable').checked,
       ...(editing ? {} : { email, kullaniciAdi }),
       ...($('#um-admin').disabled ? {} : { yonetici: $('#um-admin').checked }),
       ...(method ? { sifreYontemi: method } : {}),
@@ -4016,13 +4032,16 @@
 
   async function runPull() {
     const server = await cloud.store.fetchAll();
+    const prevDir = JSON.stringify(directory);
     if (auth) {
       setDirectory(server.users);
       if (!currentUser) throw Object.assign(new Error('Bu hesabın uygulamaya erişimi yok.'), { code: 'noaccess' });
     }
     const firstLoad = !cloud.ready;
-    let changed = mergeServer(server);
-    if (applyDirectory()) changed = true;
+    const before = JSON.stringify([data.lists, data.tasks]);
+    mergeServer(server);
+    applyDirectory();
+    const changed = before !== JSON.stringify([data.lists, data.tasks]) || prevDir !== JSON.stringify(directory);
     cloud.ready = true;
     persistCloudCache();
     if (auth) renderUser();
@@ -4947,6 +4966,7 @@
       if (panel.hidden) return;
       panel.hidden = true;
       trigger.setAttribute('aria-expanded', 'false');
+      if (control.dataset.filter === 'sahip') renderFilterOptions();
       if (returnFocus) trigger.focus();
     }
     function open(control, focusIndex = 0) {
@@ -4973,8 +4993,7 @@
         if (box.dataset.all) {
           ui.filters[key] = [];
         } else {
-          const picked = new Set(boxes(panel).filter((b) => b.checked && !b.dataset.all).map((b) => b.value));
-          ui.filters[key] = data.lists[key].filter((v) => picked.has(v));
+          ui.filters[key] = boxes(panel).filter((b) => b.checked && !b.dataset.all).map((b) => b.value);
         }
         syncFilterControl(key);
         resetPinned();
