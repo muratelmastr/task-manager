@@ -133,7 +133,7 @@
       tab: 'entries',
       preset: 'thisMonth',
       custom: presetRange('thisMonth'),
-      mine: true,
+      mine: false,
       kisi: '',
       alan: '',
       entries: null,
@@ -323,7 +323,10 @@
 
     function buildEntries(list) {
       if (!list.length) {
-        return [emptyState('Bu dönemde giriş yok', S.mine ? 'Bu dönem için henüz zaman girişiniz yok.' : 'Filtrelere uyan zaman girişi bulunamadı.')];
+        const msg = S.mine
+          ? 'Bu dönem için henüz zaman girişiniz yok.'
+          : (S.kisi || S.alan ? 'Filtrelere uyan zaman girişi bulunamadı.' : 'Bu dönem için henüz zaman girişi yok.');
+        return [emptyState('Bu dönemde giriş yok', msg)];
       }
       const sorted = [...list].sort((a, b) => b.tarih.localeCompare(a.tarih) || (b.createdAt || '').localeCompare(a.createdAt || ''));
       const groups = new Map();
