@@ -5,6 +5,7 @@
 const { createApi } = require('./router');
 const { blobAdapter, memoryAdapter } = require('./store');
 const { mailSettings } = require('./mail');
+const { parseLoginNotifyRules } = require('./login-notify');
 
 let api = null;
 let adapter = null;
@@ -18,6 +19,7 @@ function fromEnv(env = process.env, log = console) {
     secret: env.JWT_SECRET,
     appUrl: env.APP_URL || '',
     mail: mailSettings(env),
+    loginNotifyRules: parseLoginNotifyRules(env.LOGIN_NOTIFY_RULES, log),
     firebaseApiKey: env.FIREBASE_API_KEY || '',
     env,
     log,

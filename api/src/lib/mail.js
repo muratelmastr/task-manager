@@ -353,4 +353,47 @@ ${button(link, 'Görevi aç')}`, testNote);
   return { subject, html, text };
 }
 
-module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildInviteMail, buildOverdueMail, buildCommentMail, buildReminderMail, acsHeaders, uuidFrom, fullName, MailError };
+const LOGIN_METHOD_LABELS = {
+  password: 'E-posta ve şifre ile giriş',
+  reset: 'Şifre belirleme ile giriş',
+  session: 'Kayıtlı oturumla uygulama açılışı',
+};
+
+function buildLoginMail({ user, recipient, method, at, appUrl, redirected }) {
+  const userName = fullName(user);
+  const subject = `SkyTrack giriş bildirimi: ${userName}`.slice(0, 250);
+  const hasRecipientName = !!(recipient && (recipient.ad || recipient.soyad || recipient.kullaniciAdi));
+  const greeting = hasRecipientName ? `Merhaba ${recipient.ad || fullName(recipient)},` : 'Merhaba,';
+  const when = formatDateTime(at);
+  const methodLabel = LOGIN_METHOD_LABELS[method] || LOGIN_METHOD_LABELS.password;
+  const userDisplay = user.kullaniciAdi && user.kullaniciAdi !== userName
+    ? `${userName} (${user.kullaniciAdi})`
+    : userName;
+  const rows = [
+    ['Kullanıcı', userDisplay],
+    ['E-posta', user.email],
+    ['Tarih / Saat', when || '—'],
+    ['Giriş Türü', methodLabel],
+  ];
+  const targetText = hasRecipientName ? `${fullName(recipient)} <${recipient.email}>` : recipient.email;
+  const targetHtml = hasRecipientName ? `${esc(fullName(recipient))} &lt;${esc(recipient.email)}&gt;` : esc(recipient.email);
+  const testNote = redirected
+    ? `<p style="margin:0 0 16px;padding:10px 12px;background:#fff8e6;border:1px solid #f5d48a;border-radius:6px;font-size:13px;color:#7a5200">Test modu: bu mail asıl alıcı ${targetHtml} yerine size yönlendirildi.</p>`
+    : '';
+  const html = layout(`<p style="margin:0 0 8px;font-size:15px">${esc(greeting)}</p>
+<p style="margin:0 0 16px;font-size:15px"><strong>${esc(userName)}</strong> (${esc(user.email)}) SkyTrack uygulamasına giriş yaptı.</p>
+<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:8px 0;color:#6b7280;width:160px;vertical-align:top;border-top:1px solid #f0f1f3">${esc(k)}</td><td style="padding:8px 0;font-weight:600;border-top:1px solid #f0f1f3">${esc(v)}</td></tr>`).join('')}</table>
+${appUrl ? button(appUrl, 'Uygulamayı aç') : ''}`, testNote);
+  const text = [
+    ...(redirected ? [`[Test modu: asıl alıcı ${targetText}]\n`] : []),
+    greeting,
+    '',
+    `${userName} (${user.email}) SkyTrack uygulamasına giriş yaptı.`,
+    '',
+    ...rows.map(([k, v]) => `${k}: ${v}`),
+    ...(appUrl ? ['', `Uygulama: ${appUrl}`] : []),
+  ].join('\n');
+  return { subject, html, text };
+}
+
+module.exports = { mailSettings, sendMail, buildAssignmentMail, buildResetMail, buildInviteMail, buildOverdueMail, buildCommentMail, buildReminderMail, buildLoginMail, acsHeaders, uuidFrom, fullName, MailError };

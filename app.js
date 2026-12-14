@@ -27,11 +27,14 @@
   const remindersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/reminders` : '';
   // User management (managers only) is done by the Azure API.
   const usersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/users` : '';
+  // Login notification (saved-session app open; password sign-in notifies server-side).
+  const loginNotifyUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/login-notify` : '';
   const COMMENT_NOTIFY_KEY = 'taskManager.commentNotifyPending';
   const MAX_COMMENT = 600;
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
   const CHUNK_BYTES = 384 * 1024; // 512 KB once base64-encoded
   const LOGIN_MESSAGE_KEY = 'taskManager.loginMessage';
+  const LOGIN_NOTIFIED_KEY = 'taskManager.loginNotified';
   const DONE = 'Tamamlandı';
   const RED_DAYS = 3;
   const YELLOW_DAYS = 7;
@@ -4045,7 +4048,12 @@
     cloud.ready = true;
     persistCloudCache();
     if (auth) renderUser();
-    if (firstLoad) { render(); offerMigration(); openDeepLinkedTask(); } else if (changed) renderWhenIdle();
+    if (firstLoad) {
+      render();
+      offerMigration();
+      openDeepLinkedTask();
+      if (!loginNotified) { loginNotified = true; sendLoginNotify(); }
+    } else if (changed) renderWhenIdle();
   }
 
   async function runSync(pull) {
@@ -4181,6 +4189,17 @@
   }
 
   const postJson = (url, body) => apiFetch('POST', url, body);
+
+  let loginNotified = false;
+
+  async function sendLoginNotify() {
+    if (!loginNotifyUrl) return;
+    try {
+      await postJson(loginNotifyUrl, {});
+    } catch (err) {
+      console.warn('Giriş bildirimi gönderilemedi', err);
+    }
+  }
 
   const postNotify = (id) => postJson(notifyUrl, { task: id });
 
@@ -4718,7 +4737,7 @@
         field('password').select();
         return;
       }
-      await startApp();
+      await startApp({ justSignedIn: true });
       if (leaving) return;
       document.body.classList.remove('auth-locked');
       $('#login-screen').hidden = true;
@@ -4764,13 +4783,15 @@
         show(err.message);
         return;
       }
+      sessionStorage.setItem(LOGIN_NOTIFIED_KEY, '1');
       leaving = true;
       location.reload();
     });
     form.elements.password.focus();
   }
 
-  async function startApp() {
+  async function startApp({ justSignedIn = false } = {}) {
+    if (justSignedIn) loginNotified = true;
     if (auth) {
       auth.onSessionEnded((reason) => endSession(reason));
       applyDirectory();
@@ -5260,7 +5281,11 @@
         // Signed in or out in another tab (token refreshes keep the same user).
         let email = '';
         try { email = e.newValue ? JSON.parse(e.newValue).email : ''; } catch (err) { /* ignore */ }
-        if (email !== auth.email && !leaving) { leaving = true; location.reload(); }
+        if (email !== auth.email && !leaving) {
+          if (email) sessionStorage.setItem(LOGIN_NOTIFIED_KEY, '1');
+          leaving = true;
+          location.reload();
+        }
         return;
       }
       if (cloud && e.key === CLOUD_CACHE_KEY && e.newValue) {
@@ -5282,7 +5307,9 @@
 
   bindEvents();
   const resetToken = auth && auth.supportsReset ? new URLSearchParams(location.search).get('sifre') : null;
+  const justSignedIn = !!sessionStorage.getItem(LOGIN_NOTIFIED_KEY);
+  if (justSignedIn) sessionStorage.removeItem(LOGIN_NOTIFIED_KEY);
   if (resetToken) showPasswordReset(resetToken);
   else if (auth && !auth.session) showLogin();
-  else startApp();
+  else startApp({ justSignedIn });
 })();
