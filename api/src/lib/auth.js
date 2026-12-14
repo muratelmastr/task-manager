@@ -16,6 +16,7 @@
 const { userKey, isObject } = require('./tree');
 const { signToken, verifyToken, hashPassword, verifyPassword, randomToken, sha256 } = require('./crypto');
 const { sendMail, buildResetMail } = require('./mail');
+const { notifyLogin } = require('./login-notify');
 
 const ACCESS_TTL = 3600;
 const REFRESH_TTL = 365 * 86400;
@@ -121,7 +122,9 @@ function createAuth(deps) {
       return cur;
     });
     if (!ok) return fail(400, 'INVALID_LOGIN_CREDENTIALS');
-    return { status: 200, body: session(email, user, ver) };
+    const sess = session(email, user, ver);
+    await notifyLogin(deps, { email, user, method: 'password' });
+    return { status: 200, body: sess };
   }
 
   async function refresh({ refreshToken }) {
@@ -180,7 +183,9 @@ function createAuth(deps) {
       return cur;
     });
     if (used) return fail(400, 'RESET_TOKEN_INVALID');
-    return { status: 200, body: session(reset.email, user, ver) };
+    const sess = session(reset.email, user, ver);
+    await notifyLogin(deps, { email: reset.email, user, method: 'reset' });
+    return { status: 200, body: sess };
   }
 
   // User management: a new password link for email (older links stop working). Returns the token.

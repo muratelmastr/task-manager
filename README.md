@@ -122,6 +122,7 @@ GitHub Pages (index.html, app.js …)
 Azure Function App  task-manager-notify-wf3n2h
    ├─ /api/db/<yol>.json      Firebase REST ile uyumlu veri API'si (GET/PUT/PATCH/DELETE, sorgular) + kurallar
    ├─ /api/auth/*             giriş, oturum yenileme, şifre belirleme
+   ├─ /api/login-notify       giriş bildirimi maili (kayıtlı oturumla uygulama açılışı)
    ├─ /api/assignment-notify  atama maili
    ├─ /api/comment-notify     yorum maili (etiketlenenler + görev sahibi)
    ├─ /api/reminders          kişisel görev hatırlatıcıları (listele / ekle / sil)
@@ -162,6 +163,7 @@ CORS yalnızca `https://muratelmastr.github.io` adresine izin verir. Maliyet bu 
 | `RESEND_API_KEY` | *(isteğe bağlı)* ACS ve SMTP yoksa Resend kullanılır |
 | `MAIL_FROM` | Gönderen, ör. `SkyTrack <mrtlms@gmail.com>` (SMTP hesabıyla aynı adres olmalı) |
 | `MAIL_REDIRECT_TO` | *(isteğe bağlı)* Doluysa tüm mailler bu adrese gider ve konuda asıl alıcı yazar (test modu) |
+| `LOGIN_NOTIFY_RULES` | *(isteğe bağlı)* Belirli kullanıcılar uygulamaya girdiğinde bilgilendirme maili gönderme kuralları, ör. `izlenen@ornek.com:alici@ornek.com` (**Depoya yazılmaz.**) |
 
 Bir ayarı değiştirmek (ör. Gmail uygulama şifresi):
 
@@ -264,6 +266,19 @@ Görev sağ tık menüsündeki **Hatırlatıcı Ekle** ile kurulan hatırlatıc�
 - **Gösterim:** Uygulama kişinin bekleyen hatırlatıcılarını açılışta ve 30 saniyede bir (veri eşitlemesiyle aynı aralıkta) yükler; kart/satırdaki 🔔 simgesi zamanı gelen hatırlatıcı gönderilince kendiliğinden kalkar.
 - **Sonrası:** Gönderilen hatırlatıcı silinir. Gönderim başarısız olursa 1, 5, 10, 15, 30 ve 60'ar dakika arayla yeniden denenir; 24 saat içinde gönderilemezse silinir. Görev veya kullanıcı silinmişse hatırlatıcı mail gönderilmeden silinir.
 - **Sınırlar:** Zaman gelecekte ve en fazla 1 yıl sonrası olmalı; not en fazla 200 karakter; kişi başına en fazla 100 bekleyen hatırlatıcı. Saat tarayıcının saat dilimine göre seçilir, mailde İstanbul saatiyle yazılır.
+
+### Giriş bildirimi
+
+Belirli kullanıcılar SkyTrack uygulamasına her giriş yaptığında (e-posta/şifre girişi, şifre belirleme bağlantısıyla giriş veya kayıtlı oturumla uygulama açılışı; 30 saniyelik arka plan yenilemeleri hariç) belirlenen e-posta adreslerine bilgilendirme maili gönderilebilir. Kurallar yalnızca Azure Function App ortam değişkeninde (`LOGIN_NOTIFY_RULES`) tutulur; depoda veya tarayıcı kodunda yer almaz.
+
+- **Biçim:** `izlenen@ornek.com:alici@ornek.com` (`:` yerine `=` de kabul edilir). Bir kullanıcı için birden fazla alıcı `,` ile, birden fazla kural `;` ile ayrılır: `u1@ornek.com:a@ornek.com,b@ornek.com;u2@ornek.com:a@ornek.com`.
+- **Tanımlama:**
+
+```powershell
+az functionapp config appsettings set -g rg-MURAT -n task-manager-notify-wf3n2h --settings "LOGIN_NOTIFY_RULES=izlenen@ornek.com:alici@ornek.com"
+```
+
+- **Mail:** Konu `SkyTrack giriş bildirimi: Ad Soyad`; mailde kullanıcı adı, e-posta, İstanbul saatine göre tarih/saat ve giriş türü yer alır. Mail gönderimi başarısız olursa kullanıcının girişi engellenmez. `MAIL_REDIRECT_TO` doluysa bu mailler de o adrese yönlendirilir.
 
 ## Yerel kullanım
 

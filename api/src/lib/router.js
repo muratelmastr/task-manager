@@ -3,6 +3,7 @@
 // HTTP router shared by the Azure Function and the tests.
 //   /db/<path>.json          Firebase RTDB compatible data API (Authorization: Bearer <idToken>)
 //   /auth/<action>           sign-in API
+//   /login-notify            login notification mail (saved-session app open)
 //   /assignment-notify       assignment mail
 //   /comment-notify          comment mail (@mentions + task owner)
 //   /reminders[/<id>]        the caller's task reminders (mailed by the taskReminders timer)
@@ -13,13 +14,14 @@ const { createDb } = require('./db');
 const { createAuth } = require('./auth');
 const { handleNotify } = require('./notify');
 const { handleCommentNotify } = require('./comments');
+const { handleLoginNotify } = require('./login-notify');
 const { handleReminders } = require('./reminders');
 const { handleUsers } = require('./users');
 const { jsonDoc } = require('./store');
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'GET,PUT,PATCH,DELETE,POST,OPTIONS' };
 
-// deps: { adapter, secret, appUrl, mail, firebaseApiKey?, fetchFn?, createTransport?, now?, log?, cors? }
+// deps: { adapter, secret, appUrl, mail, loginNotifyRules?, firebaseApiKey?, fetchFn?, createTransport?, now?, log?, cors? }
 function createApi(deps) {
   const doc = jsonDoc(deps.adapter, 'db.json');
   const authDoc = jsonDoc(deps.adapter, 'auth.json');
@@ -47,6 +49,14 @@ function createApi(deps) {
         let body = null;
         try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: { message: 'INVALID_JSON' } }); }
         const res = await auth.handle(path.slice(5), body);
+        return reply(res.status, res.body);
+      }
+
+      if (path === 'login-notify') {
+        if (req.method !== 'POST') return reply(405, { error: 'Method not allowed' });
+        const email = auth.verifyAccess(bearer(req.headers));
+        if (!email) return reply(401, { error: 'Oturum doğrulanamadı.' });
+        const res = await handleLoginNotify({ ...deps, db }, { email });
         return reply(res.status, res.body);
       }
 
