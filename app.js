@@ -576,6 +576,234 @@
 
   // ---------- Filtering & sorting ----------
 
+  // NFC normalizes macOS decomposed file names (e.g. "S\u0327ema") before Turkish lowercasing.
+  const searchNorm = (s) => str(s).normalize('NFC').toLocaleLowerCase('tr');
+
+  // In-memory search index for attachment file names (/attachments) and comment texts (/comments).
+  // Kept out of localStorage so large comment histories never threaten the task cache quota.
+  // Each bucket maps taskKey(task.id) -> Map(itemId -> text).
+  const makeSearchBucket = (enabled, path, field) => ({
+    enabled,
+    path,
+    field,
+    byTask: new Map(),
+    loaded: false,
+    loading: null,
+    again: false,
+    fetchedAt: 0,
+    gen: 0,
+  });
+  const searchIndex = {
+    attachments: makeSearchBucket(attachmentsEnabled, 'attachments', 'ad'),
+    comments: makeSearchBucket(commentsEnabled, 'comments', 'metin'),
+  };
+
+  function parseSearchCollection(raw, field) {
+    const byTask = new Map();
+    if (!raw || typeof raw !== 'object') return byTask;
+    for (const [key, items] of Object.entries(raw)) {
+      if (!items || typeof items !== 'object') continue;
+      const map = new Map();
+      for (const [id, v] of Object.entries(items)) {
+        if (!v || typeof v !== 'object') continue;
+        const text = str(v[field]);
+        if (text) map.set(id, text);
+      }
+      if (map.size) byTask.set(key, map);
+    }
+    return byTask;
+  }
+
+  function sameTaskMap(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b || a.size !== b.size) return false;
+    for (const [id, val] of a) if (b.get(id) !== val) return false;
+    return true;
+  }
+
+  function sameSearchMap(a, b) {
+    if (a.size !== b.size) return false;
+    for (const [k, am] of a) if (!sameTaskMap(am, b.get(k))) return false;
+    return true;
+  }
+
+  function rerenderForSearch() {
+    if (cloud && isEditing()) {
+      cloud.renderPending = true;
+      return;
+    }
+    if (ui.view === 'list' || ui.view === 'board') {
+      renderView();
+      renderSummary();
+    }
+  }
+
+  function refreshSearchBucket(bucket) {
+    if (!bucket.enabled || !cloud || !cloud.store) return Promise.resolve();
+    bucket.again = true;
+    if (!bucket.loading) {
+      bucket.loading = (async () => {
+        let changed = false;
+        const wasLoaded = bucket.loaded;
+        let genRetries = 0;
+        try {
+          while (bucket.again) {
+            bucket.again = false;
+            const startGen = bucket.gen;
+            try {
+              const raw = await cloud.store.get(bucket.path);
+              if (bucket.gen !== startGen) {
+                // Local attachment/comment mutation occurred while fetching; re-fetch so an older
+                // snapshot can't overwrite the local change.
+                if (++genRetries < 3) bucket.again = true;
+                continue;
+              }
+              const next = parseSearchCollection(raw, bucket.field);
+              if (!sameSearchMap(bucket.byTask, next)) {
+                bucket.byTask = next;
+                changed = true;
+              }
+              bucket.loaded = true;
+              bucket.fetchedAt = Date.now();
+            } catch (err) {
+              // Transient network or rule error: keep existing entries and let the next search retry.
+              break;
+            }
+          }
+        } finally {
+          bucket.loading = null;
+        }
+        if ((changed || !wasLoaded) && ui.search.trim()) rerenderForSearch();
+      })();
+    }
+    return bucket.loading;
+  }
+
+  function refreshSearchIndex({ attachments = true, comments = true } = {}) {
+    const jobs = [];
+    if (attachments) jobs.push(refreshSearchBucket(searchIndex.attachments));
+    if (comments) jobs.push(refreshSearchBucket(searchIndex.comments));
+    return Promise.all(jobs);
+  }
+
+  function ensureSearchIndex() {
+    if (!cloud || !cloud.store || !cloud.ready) return;
+    const stale = (b) => b.enabled && (!b.loaded || Date.now() - b.fetchedAt >= POLL_MS);
+    const a = stale(searchIndex.attachments);
+    const c = stale(searchIndex.comments);
+    if (a || c) refreshSearchIndex({ attachments: a, comments: c });
+  }
+
+  const isSearchIndexLoading = () =>
+    (searchIndex.attachments.enabled && !searchIndex.attachments.loaded && !!searchIndex.attachments.loading)
+    || (searchIndex.comments.enabled && !searchIndex.comments.loaded && !!searchIndex.comments.loading);
+
+  function setSearchBucketTask(bucket, taskId, entries) {
+    if (!bucket.enabled || !taskId) return;
+    const key = taskKey(taskId);
+    const map = new Map();
+    for (const [id, text] of entries) {
+      const clean = str(text);
+      if (clean) map.set(id, clean);
+    }
+    const next = map.size ? map : undefined;
+    if (sameTaskMap(bucket.byTask.get(key), next)) return;
+    bucket.gen += 1;
+    if (next) bucket.byTask.set(key, next);
+    else bucket.byTask.delete(key);
+    if (ui.search.trim()) rerenderForSearch();
+  }
+
+  function upsertSearchBucketItem(bucket, taskId, id, text) {
+    if (!bucket.enabled || !taskId || !id) return;
+    const key = taskKey(taskId);
+    const clean = str(text);
+    const prev = bucket.byTask.get(key);
+    if (!clean) {
+      if (!prev || !prev.has(id)) return;
+      bucket.gen += 1;
+      prev.delete(id);
+      if (!prev.size) bucket.byTask.delete(key);
+    } else {
+      if (prev && prev.get(id) === clean) return;
+      bucket.gen += 1;
+      const map = prev || new Map();
+      if (!prev) bucket.byTask.set(key, map);
+      map.set(id, clean);
+    }
+    if (ui.search.trim()) rerenderForSearch();
+  }
+
+  function removeSearchBucketItem(bucket, taskId, id) {
+    if (!bucket.enabled || !taskId || !id) return;
+    const key = taskKey(taskId);
+    const map = bucket.byTask.get(key);
+    if (!map || !map.has(id)) return;
+    bucket.gen += 1;
+    map.delete(id);
+    if (!map.size) bucket.byTask.delete(key);
+    if (ui.search.trim()) rerenderForSearch();
+  }
+
+  function clearSearchTask(taskId) {
+    if (!taskId) return;
+    const key = taskKey(taskId);
+    for (const bucket of [searchIndex.attachments, searchIndex.comments]) {
+      if (!bucket.enabled) continue;
+      if (!bucket.byTask.has(key)) continue;
+      bucket.gen += 1;
+      bucket.byTask.delete(key);
+    }
+  }
+
+  function refreshDirtySearchBuckets(prevCounts) {
+    const searching = !!ui.search.trim();
+    const ids = new Set(data.tasks.map((t) => t.id));
+    let attachDirty = searchIndex.attachments.enabled && (searching || !searchIndex.attachments.loaded);
+    let commDirty = searchIndex.comments.enabled && (searching || !searchIndex.comments.loaded);
+    if ((searchIndex.attachments.enabled && !attachDirty) || (searchIndex.comments.enabled && !commDirty)) {
+      for (const t of data.tasks) {
+        const prev = prevCounts.get(t.id);
+        if (!prev) {
+          if (t.ekSayisi) attachDirty = true;
+          if (t.yorumSayisi) commDirty = true;
+        } else {
+          if (prev[0] !== t.ekSayisi) attachDirty = true;
+          if (prev[1] !== t.yorumSayisi) commDirty = true;
+        }
+      }
+      for (const [id, [ek, yorum]] of prevCounts) {
+        if (!ids.has(id)) {
+          if (ek) attachDirty = true;
+          if (yorum) commDirty = true;
+        }
+      }
+    }
+    if (attachDirty || commDirty) refreshSearchIndex({ attachments: attachDirty, comments: commDirty });
+  }
+
+  function matchingBucketValues(bucket, task, q) {
+    if (!q || !bucket.enabled) return [];
+    const map = bucket.byTask.get(taskKey(task.id));
+    if (!map) return [];
+    const hits = [];
+    for (const value of map.values()) if (searchNorm(value).includes(q)) hits.push(value);
+    return hits;
+  }
+
+  const matchingAttachments = (task, q) => matchingBucketValues(searchIndex.attachments, task, q);
+  const matchingComments = (task, q) => matchingBucketValues(searchIndex.comments, task, q);
+
+  function matchSnippet(text, q, max = 80) {
+    const clean = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+    if (clean.length <= max) return clean;
+    const idx = searchNorm(clean).indexOf(q);
+    if (idx < 0 || idx < max - 20) return `${clean.slice(0, max - 1)}…`;
+    const start = Math.max(0, idx - 20);
+    const slice = clean.slice(start, start + max - 2);
+    return `${start > 0 ? '…' : ''}${slice}${start + max - 2 < clean.length ? '…' : ''}`;
+  }
+
   function emptyFilters() {
     return { alan: [], sahip: [], durum: [] };
   }
@@ -594,10 +822,10 @@
     }
     const due = dueFilter();
     if (due && dueInfo(t).level !== due) return false;
-    const q = ui.search.trim().toLocaleLowerCase('tr');
+    const q = searchNorm(ui.search);
     if (q) {
-      const hay = [t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, taskNoLabel(t)].join(' ').toLocaleLowerCase('tr');
-      if (!hay.includes(q)) return false;
+      const hay = searchNorm([t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, taskNoLabel(t)].join(' '));
+      if (!hay.includes(q) && !matchingAttachments(t, q).length && !matchingComments(t, q).length) return false;
     }
     return true;
   }
@@ -811,12 +1039,29 @@
     return tr;
   }
 
-  // Small icons showing that a task has a description and/or attachments.
+  // Small icons showing that a task has a description, attachments, comments and/or reminders.
   function buildIndicators(task) {
     const items = [];
+    const q = searchNorm(ui.search);
     if (hasDescription(task)) items.push(el('span', { class: 'indicator', title: 'Açıklaması var' }, icon('text', 'icon-sm')));
-    if (task.ekSayisi) items.push(el('span', { class: 'indicator', title: `${task.ekSayisi} ek` }, icon('paperclip', 'icon-sm'), String(task.ekSayisi)));
-    if (task.yorumSayisi) items.push(el('span', { class: 'indicator', title: `${task.yorumSayisi} yorum` }, icon('message', 'icon-sm'), String(task.yorumSayisi)));
+    const attachHits = matchingAttachments(task, q);
+    const attachIndexed = attachHits.length ? searchIndex.attachments.byTask.get(taskKey(task.id)) : null;
+    const attachCount = attachHits.length ? Math.max(task.ekSayisi, attachIndexed ? attachIndexed.size : attachHits.length) : task.ekSayisi;
+    if (attachCount) {
+      const title = attachHits.length
+        ? [`${attachCount} ek · aramada eşleşen:`, ...attachHits.slice(0, 5).map((n) => `• ${n}`), ...(attachHits.length > 5 ? [`… ve ${attachHits.length - 5} dosya daha`] : [])].join('\n')
+        : `${attachCount} ek`;
+      items.push(el('span', { class: `indicator${attachHits.length ? ' indicator-match' : ''}`, title }, icon('paperclip', 'icon-sm'), String(attachCount)));
+    }
+    const commentHits = matchingComments(task, q);
+    const commentIndexed = commentHits.length ? searchIndex.comments.byTask.get(taskKey(task.id)) : null;
+    const commentCount = commentHits.length ? Math.max(task.yorumSayisi, commentIndexed ? commentIndexed.size : commentHits.length) : task.yorumSayisi;
+    if (commentCount) {
+      const title = commentHits.length
+        ? [`${commentCount} yorum · aramada eşleşen:`, ...commentHits.slice(0, 5).map((c) => `• "${matchSnippet(c, q)}"`), ...(commentHits.length > 5 ? [`… ve ${commentHits.length - 5} yorum daha`] : [])].join('\n')
+        : `${commentCount} yorum`;
+      items.push(el('span', { class: `indicator${commentHits.length ? ' indicator-match' : ''}`, title }, icon('message', 'icon-sm'), String(commentCount)));
+    }
     // The signed-in user's own pending reminders; hovering lists them.
     const reminders = reminderTooltip(task.id);
     if (reminders) items.push(el('span', { class: 'indicator indicator-reminder', title: reminders }, icon('bell', 'icon-sm'), String(upcomingReminders(task.id).length)));
@@ -880,13 +1125,14 @@
 
   function renderEmptyState(empty) {
     const noTasks = data.tasks.length === 0;
+    const searchingIndex = !noTasks && !!ui.search.trim() && isSearchIndexLoading();
     empty.replaceChildren(
       el('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon(noTasks ? 'inbox' : 'search', 'icon-lg')),
-      el('p', { class: 'empty-title', textContent: noTasks ? 'Henüz görev yok' : 'Filtrelere uyan görev bulunamadı' }),
-      el('p', { class: 'empty-text', textContent: noTasks ? '"Yeni Görev" ile ilk görevi ekleyebilirsiniz.' : 'Aramayı veya filtreleri değiştirmeyi deneyin.' }),
+      el('p', { class: 'empty-title', textContent: noTasks ? 'Henüz görev yok' : searchingIndex ? (commentsEnabled ? 'Ekler ve yorumlarda aranıyor…' : 'Eklerde aranıyor…') : 'Filtrelere uyan görev bulunamadı' }),
+      el('p', { class: 'empty-text', textContent: noTasks ? '"Yeni Görev" ile ilk görevi ekleyebilirsiniz.' : searchingIndex ? 'Lütfen bekleyin, eşleşen görevler yükleniyor.' : 'Aramayı veya filtreleri değiştirmeyi deneyin.' }),
       noTasks
         ? el('button', { type: 'button', class: 'btn btn-primary', onclick: () => addTask() }, icon('plus'), 'Yeni Görev')
-        : (hasActiveFilters() ? el('button', { type: 'button', class: 'btn', onclick: () => $('#btn-clear-filters').click() }, icon('x', 'icon-sm'), 'Filtreleri temizle') : null),
+        : (!searchingIndex && hasActiveFilters() ? el('button', { type: 'button', class: 'btn', onclick: () => $('#btn-clear-filters').click() }, icon('x', 'icon-sm'), 'Filtreleri temizle') : null),
     );
   }
 
@@ -2009,6 +2255,7 @@
         .filter(([, v]) => v && typeof v === 'object')
         .map(([id, v]) => ({ id, ad: str(v.ad) || 'dosya', boyut: Number(v.boyut) || 0, tur: str(v.tur), yukleyen: str(v.yukleyen), yuklenmeTarihi: str(v.yuklenmeTarihi), parca: Number(v.parca) || 1 }))
         .sort((a, b) => a.yuklenmeTarihi.localeCompare(b.yuklenmeTarihi));
+      setSearchBucketTask(searchIndex.attachments, task.id, attach.items.map((x) => [x.id, x.ad]));
       setAttachNote('');
       renderAttachments();
       setAttachmentCount(task, attach.items.length, task.ekSayisi !== attach.items.length);
@@ -2139,6 +2386,7 @@
       const item = { ad: up.file.name.slice(0, 255), boyut: up.file.size, tur: (up.file.type || '').slice(0, 200), yukleyen: myUsername(), yuklenmeTarihi: nowIso(), parca: parts };
       // The metadata is written last, so others only see complete files.
       await cloud.store.put(`attachments/${key}/${up.id}`, item);
+      upsertSearchBucketItem(searchIndex.attachments, up.taskId, up.id, item.ad);
       removeUpload(up);
       const task = data.tasks.find((t) => t.id === up.taskId);
       if (attach.taskId === up.taskId) {
@@ -2188,6 +2436,7 @@
       alert(`Ek silinemedi: ${err.message}`);
       return;
     }
+    removeSearchBucketItem(searchIndex.attachments, attach.taskId, item.id);
     attach.items = attach.items.filter((x) => x !== item);
     renderAttachments();
     const task = attachTask();
@@ -2301,6 +2550,7 @@
       if (token !== comm.token) return;
       comm.items = Object.entries(list || {}).filter(([, v]) => v && typeof v === 'object').map(([id, v]) => commentFromServer(id, v));
       comm.loaded = true;
+      setSearchBucketTask(searchIndex.comments, task.id, comm.items.map((c) => [c.id, c.metin]));
       setCommentNote('');
       renderComments();
       setTaskCount(task, 'yorumSayisi', comm.items.length, task.yorumSayisi !== comm.items.length);
@@ -2402,6 +2652,7 @@
       return;
     }
     setCommentBusy(false);
+    upsertSearchBucketItem(searchIndex.comments, task.id, id, item.metin);
     if (comm.taskId === task.id) {
       comm.items.push(commentFromServer(id, item));
       input.value = '';
@@ -2427,6 +2678,7 @@
     }
     setCommentBusy(false);
     Object.assign(c, item);
+    upsertSearchBucketItem(searchIndex.comments, task.id, c.id, item.metin);
     comm.editing = null;
     closeMentions();
     renderComments();
@@ -2445,6 +2697,7 @@
       return;
     }
     setCommentBusy(false);
+    removeSearchBucketItem(searchIndex.comments, task.id, c.id);
     comm.items = comm.items.filter((x) => x !== c);
     if (comm.editing === c.id) comm.editing = null;
     renderComments();
@@ -2887,6 +3140,7 @@
     const name = task.gorev ? `"${task.gorev}"` : 'Bu (isimsiz)';
     if (!confirm(`${name} görevi silinsin mi?${commentsEnabled ? ' Açıklaması, ekleri ve yorumları da silinir.' : attachmentsEnabled ? ' Açıklaması ve ekleri de silinir.' : ''} Bu işlem geri alınamaz.`)) return false;
     data.tasks = data.tasks.filter((t) => t.id !== task.id);
+    clearSearchTask(task.id);
     ui.pinned.delete(task.id);
     save();
     render();
@@ -2964,12 +3218,16 @@
           if (!current()) return;
           if (cloud.remote.tasks[copy.id] === undefined) throw new Error('görev henüz ortak veritabanına kaydedilemedi');
           const patch = {};
+          const copiedComments = [];
           for (const c of items) {
+            const cid = uid();
             const item = { yazan: myUsername(), metin: str(c.metin).slice(0, MAX_COMMENT), tarih: str(c.tarih) || nowIso() };
             if (str(c.duzenlenme)) item.duzenlenme = str(c.duzenlenme);
-            patch[commentPath(copy.id, uid())] = item;
+            patch[commentPath(copy.id, cid)] = item;
+            copiedComments.push([cid, item.metin]);
           }
           await cloud.store.patch(patch);
+          setSearchBucketTask(searchIndex.comments, copy.id, copiedComments);
           copied += items.length;
           const task = current();
           if (task) {
@@ -4034,6 +4292,7 @@
   }
 
   async function runPull() {
+    const prevCounts = new Map(data.tasks.map((t) => [t.id, [t.ekSayisi, t.yorumSayisi]]));
     const server = await cloud.store.fetchAll();
     const prevDir = JSON.stringify(directory);
     if (auth) {
@@ -4053,7 +4312,11 @@
       offerMigration();
       openDeepLinkedTask();
       if (!loginNotified) { loginNotified = true; sendLoginNotify(); }
-    } else if (changed) renderWhenIdle();
+      refreshSearchIndex();
+    } else {
+      if (changed) renderWhenIdle();
+      refreshDirtySearchBuckets(prevCounts);
+    }
   }
 
   async function runSync(pull) {
@@ -5210,8 +5473,20 @@
       isLoading: () => isInitialLoading(),
     });
 
-    $('#search').addEventListener('input', (e) => {
+    const searchInput = $('#search');
+    if (attachmentsEnabled && commentsEnabled) {
+      searchInput.placeholder = 'Görev, ek veya yorum ara…';
+      searchInput.setAttribute('aria-label', 'Görev, ek veya yorum ara');
+      searchInput.title = 'Görev adı, numara, alan, sahip, ek dosya adı ve yorumlarda arar';
+    } else if (attachmentsEnabled) {
+      searchInput.placeholder = 'Görev veya ek ara…';
+      searchInput.setAttribute('aria-label', 'Görev veya ek ara');
+      searchInput.title = 'Görev adı, numara, alan, sahip ve ek dosya adlarında arar';
+    }
+    searchInput.addEventListener('focus', () => ensureSearchIndex());
+    searchInput.addEventListener('input', (e) => {
       ui.search = e.target.value;
+      if (ui.search.trim()) ensureSearchIndex();
       resetPinned();
       renderView();
       renderSummary();
@@ -5289,12 +5564,14 @@
         return;
       }
       if (cloud && e.key === CLOUD_CACHE_KEY && e.newValue) {
+        const prevCounts = new Map(data.tasks.map((t) => [t.id, [t.ekSayisi, t.yorumSayisi]]));
         const cache = loadCloudCache();
         data = cache.data;
         Object.assign(cloud, { remote: cache.remote, lastSyncAt: cache.lastSyncAt });
         if (auth) { setDirectory(cache.users); applyDirectory(); renderUser(); }
         renderWhenIdle();
         renderCloudStatus();
+        if (cloud.ready) refreshDirtySearchBuckets(prevCounts);
         return;
       }
       if (!cloud && e.key === STORAGE_KEY) {
