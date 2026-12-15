@@ -1077,6 +1077,7 @@ td.cell-no { padding-left: var(--space-3); }
 .row-indicators:empty { display: none; }
 .row-indicators, .card-indicators { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--color-text-muted); }
 .indicator { display: inline-flex; align-items: center; gap: 2px; font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.indicator-match { padding: 1px 6px; font-weight: 600; color: var(--color-primary); background: var(--color-primary-soft); border: 1px solid var(--color-primary-border); border-radius: var(--radius-full); cursor: help; }
 body.no-task-extras .col-no, body.no-task-extras td.cell-no { display: none; }
 
 /* Row states */
