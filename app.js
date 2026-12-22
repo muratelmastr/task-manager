@@ -818,7 +818,7 @@
     const showDone = includeDone || ui.showCompleted || doneFiltered();
     if (t.durum === DONE && !showDone) return false;
     for (const key of activeFilterKeys()) {
-      if (ui.filters[key].length && !ui.filters[key].includes(t[key])) return false;
+      if (ui.filters[key].length && !ui.filters[key].includes(t[key] || '')) return false;
     }
     const due = dueFilter();
     if (due && dueInfo(t).level !== due) return false;
@@ -903,9 +903,13 @@
     else renderTable();
   }
 
+  const EMPTY_LABELS = { alan: '— Seçiniz —', sahip: 'Atanmamış', durum: '— Seçiniz —' };
+  const UNASSIGNED = '';
+  const filterOptionLabel = (key, value) => (key === 'sahip' && value === UNASSIGNED ? EMPTY_LABELS.sahip : value);
+
   function renderFilterOptions() {
     for (const key of FILTER_KEYS) {
-      const base = data.lists[key];
+      const base = key === 'sahip' ? [UNASSIGNED, ...data.lists[key]] : data.lists[key];
       const extra = key === 'sahip'
         ? ui.filters[key].filter((v) => !base.includes(v) && ((currentUser && v === currentUser.kullaniciAdi) || usageCount('sahip', v) > 0))
         : [];
@@ -913,17 +917,26 @@
       ui.filters[key] = values.filter((v) => ui.filters[key].includes(v)); // list order, drop removed values
       const panel = $(`#filter-${key}-panel`);
       const active = document.activeElement;
-      const focused = panel.contains(active) && active.tagName === 'INPUT' ? active.value : null;
+      const focusedAll = panel.contains(active) && active.tagName === 'INPUT' && Boolean(active.dataset.all);
+      const focused = panel.contains(active) && active.tagName === 'INPUT' && !focusedAll ? active.value : null;
       const option = (value, label, extraProps = {}) => el('label', { class: 'filter-option' },
         el('input', { type: 'checkbox', value, ...extraProps }),
         el('span', { textContent: label }));
-      panel.replaceChildren(
+      const items = [
         option('', 'Tümü', { dataset: { all: '1' } }),
         el('div', { class: 'menu-separator', role: 'separator' }),
-        ...values.map((v) => option(v, v)),
-      );
+      ];
+      if (key === 'sahip') {
+        items.push(option(UNASSIGNED, EMPTY_LABELS.sahip));
+        if (values.length > 1) items.push(el('div', { class: 'menu-separator', role: 'separator' }));
+        items.push(...values.slice(1).map((v) => option(v, v)));
+      } else {
+        items.push(...values.map((v) => option(v, v)));
+      }
+      panel.replaceChildren(...items);
       syncFilterControl(key);
-      if (focused !== null) panel.querySelector(`input[value="${CSS.escape(focused)}"]`)?.focus();
+      if (focusedAll) panel.querySelector('input[data-all]')?.focus();
+      else if (focused !== null) [...panel.querySelectorAll('input:not([data-all])')].find((b) => b.value === focused)?.focus();
     }
     $('#show-completed').checked = ui.showCompleted;
     $('#search').value = ui.search;
@@ -936,11 +949,9 @@
     }
     const trigger = $(`#filter-${key}`);
     trigger.querySelector('.filter-value').textContent =
-      selected.length === 0 ? 'Tümü' : selected.length === 1 ? selected[0] : `${selected.length} seçili`;
-    trigger.title = selected.length > 1 ? selected.join(', ') : '';
+      selected.length === 0 ? 'Tümü' : selected.length === 1 ? filterOptionLabel(key, selected[0]) : `${selected.length} seçili`;
+    trigger.title = selected.length > 1 ? selected.map((v) => filterOptionLabel(key, v)).join(', ') : '';
   }
-
-  const EMPTY_LABELS = { alan: '— Seçiniz —', sahip: 'Atanmamış', durum: '— Seçiniz —' };
 
   function fillOptions(select, key, value, emptyLabel = '— Seçiniz —') {
     select.replaceChildren();
