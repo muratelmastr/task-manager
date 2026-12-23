@@ -58,6 +58,10 @@
         const start = isoOf(new Date(y, m, t.getDate() - ((t.getDay() + 6) % 7))); // weeks start on Monday
         return [start, addDays(start, 6)];
       }
+      case 'today': {
+        const today = isoOf(t);
+        return [today, today];
+      }
       case 'last30': return [addDays(todayIso(), -29), todayIso()];
       case 'custom': return custom;
       default: return [isoOf(new Date(y, m, 1)), isoOf(new Date(y, m + 1, 0))];
@@ -66,6 +70,7 @@
 
   function rangeLabel(from, to) {
     const a = parseIso(from);
+    if (from === to) return dateFmt.format(a);
     const b = parseIso(to);
     try { return dateFmt.formatRange(a, b); } catch (e) { return `${dateFmt.format(a)} – ${dateFmt.format(b)}`; }
   }
