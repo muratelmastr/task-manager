@@ -455,8 +455,9 @@
             el('thead', {}, el('tr', {}, ...headers.map((h) => el('th', { class: h.cls || '', textContent: h.label })))),
             el('tbody', {}, ...rows),
             el('tfoot', {}, el('tr', {},
-              el('td', { colSpan: headers.length - 2, textContent: 'Toplam' }),
+              el('td', { colSpan: headers.length - 3, textContent: 'Toplam' }),
               el('td', { class: 'num', textContent: formatHours(total) }),
+              el('td', {}),
               el('td', {}))))));
     }
 
@@ -476,25 +477,25 @@
 
       const personRows = byPerson.map((g) => el('tr', { dataset: { key: g.key } },
         el('td', {}, el('span', { class: 'ts-who' }, app.buildAvatar(g.key, 'avatar-sm'), el('span', { textContent: app.fullNameOf(g.key) }))),
-        el('td', { class: 'num', textContent: String(g.count) }),
         el('td', { class: 'num strong', textContent: formatHours(g.hours) }),
+        el('td', { class: 'num', textContent: String(g.count) }),
         el('td', {}, bar(g.hours, total))));
       const alanRows = byAlan.map((g) => el('tr', { dataset: { key: g.key } },
         el('td', {}, alanTag(g.key)),
-        el('td', { class: 'num', textContent: String(g.people.size) }),
         el('td', { class: 'num strong', textContent: formatHours(g.hours) }),
+        el('td', { class: 'num', textContent: String(g.people.size) }),
         el('td', {}, bar(g.hours, total))));
       const taskRows = byTask.map((g) => el('tr', { dataset: { key: g.key } },
         el('td', {}, taskLink(g.sample, 'ts-task')),
         el('td', {}, alanTag(entryAlan(g.sample))),
-        el('td', { class: 'num', textContent: String(g.people.size) }),
         el('td', { class: 'num strong', textContent: formatHours(g.hours) }),
+        el('td', { class: 'num', textContent: String(g.people.size) }),
         el('td', {}, bar(g.hours, total))));
 
       const grid = el('div', { class: 'ts-report-grid' },
-        reportTable('Kişi bazında', 'user', [{ label: 'Kişi' }, { label: 'Giriş', cls: 'num' }, { label: 'Süre', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], personRows, total),
-        reportTable('Alan bazında', 'board', [{ label: 'Alan' }, { label: 'Kişi', cls: 'num' }, { label: 'Süre', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], alanRows, total));
-      const tasks = reportTable('Görev bazında', 'list', [{ label: 'Görev' }, { label: 'Alan' }, { label: 'Kişi', cls: 'num' }, { label: 'Süre', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], taskRows, total);
+        reportTable('Kişi bazında', 'user', [{ label: 'Kişi' }, { label: 'Süre', cls: 'num' }, { label: 'Giriş', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], personRows, total),
+        reportTable('Alan bazında', 'board', [{ label: 'Alan' }, { label: 'Süre', cls: 'num' }, { label: 'Kişi', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], alanRows, total));
+      const tasks = reportTable('Görev bazında', 'list', [{ label: 'Görev' }, { label: 'Alan' }, { label: 'Süre', cls: 'num' }, { label: 'Kişi', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], taskRows, total);
       tasks.classList.add('ts-report-wide');
       makeCollapsible(tasks, 'tasks', 'Görev bazında');
       return [kpis, grid, tasks, buildMatrix(list, byPerson, byAlan, total), makeCollapsible(buildDaily(list), 'daily', 'Gün bazında')];
@@ -606,9 +607,9 @@
         XLSX.utils.book_append_sheet(wb, ws, name);
       };
       add('Girişler', entriesAoa, [12, 17, 12, 20, 6, 44, 22, 8, 50]);
-      add('Kişi', [['Kişi', 'Ad Soyad', 'Giriş', 'Saat', 'Pay (%)'], ...byPerson.map((g) => [g.key, app.fullNameOf(g.key), g.count, g.hours, share(g.hours)]), ['Toplam', '', list.length, total, 100]], [12, 22, 8, 10, 10]);
-      add('Alan', [['Alan', 'Kişi sayısı', 'Saat', 'Pay (%)'], ...byAlan.map((g) => [g.key || '(Alan yok)', g.people.size, g.hours, share(g.hours)]), ['Toplam', '', total, 100]], [26, 12, 10, 10]);
-      add('Görev', [['No', 'Görev', 'Alan', 'Kişi sayısı', 'Saat', 'Pay (%)'], ...byTask.map((g) => [entryNo(g.sample) || '', entryTitle(g.sample), entryAlan(g.sample) || '', g.people.size, g.hours, share(g.hours)]), ['', 'Toplam', '', '', total, 100]], [6, 44, 22, 12, 10, 10]);
+      add('Kişi', [['Kişi', 'Ad Soyad', 'Saat', 'Giriş', 'Pay (%)'], ...byPerson.map((g) => [g.key, app.fullNameOf(g.key), g.hours, g.count, share(g.hours)]), ['Toplam', '', total, list.length, 100]], [12, 22, 10, 8, 10]);
+      add('Alan', [['Alan', 'Saat', 'Kişi sayısı', 'Pay (%)'], ...byAlan.map((g) => [g.key || '(Alan yok)', g.hours, g.people.size, share(g.hours)]), ['Toplam', total, '', 100]], [26, 10, 12, 10]);
+      add('Görev', [['No', 'Görev', 'Alan', 'Saat', 'Kişi sayısı', 'Pay (%)'], ...byTask.map((g) => [entryNo(g.sample) || '', entryTitle(g.sample), entryAlan(g.sample) || '', g.hours, g.people.size, share(g.hours)]), ['', 'Toplam', '', total, '', 100]], [6, 44, 22, 10, 12, 10]);
       const cell = new Map();
       for (const e of list) { const k = `${e.kullanici}\u0000${entryAlan(e) || ''}`; cell.set(k, (cell.get(k) || 0) + e.saat); }
       add('Kişi x Alan', [['Kişi', ...byAlan.map((a) => a.key || '(Alan yok)'), 'Toplam'],
