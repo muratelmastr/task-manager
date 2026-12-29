@@ -181,14 +181,22 @@ function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now(), email = null) 
       const oldTask = getAt(oldRoot, ['tasks', key]);
       const newTask = getAt(newRoot, ['tasks', key]);
       if (newV == null) {
-        if (!oldTask && !newTask) return true;
+        if (!oldTask && !newTask) {
+          return !migrated || !oldV || oldV.updatedBy === me || oldV.updatedBy === actorEmail
+            || Object.keys(isObject(oldRoot.boards) ? oldRoot.boards : {}).some((bid) => permsOn(oldRoot, bid).orgAdmin);
+        }
         const p = permsOn(oldRoot, taskBoardId(oldRoot, oldTask || newTask));
         return newTask == null ? p.deleteTask : p.editTask;
       }
       if (!(key.length <= 120 && has(newV, ['aciklama']) && fieldsOk(oldV, newV, DETAIL_FIELDS))) return false;
       if (!migrated) return true;
       const task = newTask || oldTask;
-      if (!isObject(task)) return false;
+      if (!isObject(task)) {
+        // New or duplicated task: the client saves /details/<key> before pushing /tasks/<key>.
+        if (oldV != null && oldV.updatedBy !== me && oldV.updatedBy !== actorEmail) return false;
+        if (newV.updatedBy !== undefined && newV.updatedBy !== me && newV.updatedBy !== actorEmail) return false;
+        return Object.keys(isObject(newRoot.boards) ? newRoot.boards : {}).some((bid) => permsOn(newRoot, bid).createTask);
+      }
       const p = permsOn(newRoot, taskBoardId(newRoot, task));
       if (p.editTask) return true;
       // Allow createTask-only users to save description on a newly created task.

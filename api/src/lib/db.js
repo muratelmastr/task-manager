@@ -15,6 +15,7 @@ const { recordLogs } = require('./logs');
 const {
   isMigrated,
   migrateRoot,
+  getUser,
   accessibleBoardIds,
   visibleUserKeys,
   taskBoardId,
@@ -189,7 +190,13 @@ function createDb({ doc, adapter, now = () => Date.now() }) {
       }
       const task = isObject(r.tasks) ? r.tasks[segs[1]] : null;
       if (isObject(task) && !myBoards.has(taskBoardId(r, task))) throw denied();
-      if (!isObject(task) && getAt(r, [coll, segs[1]]) !== undefined) throw denied();
+      if (!isObject(task)) {
+        const existing = getAt(r, [coll, segs[1]]);
+        const caller = getUser(r, email);
+        const ownPendingDetail = coll === 'details' && isObject(existing) && caller
+          && (existing.updatedBy === caller.kullaniciAdi || existing.updatedBy === String(email).toLowerCase());
+        if (existing !== undefined && !ownPendingDetail) throw denied();
+      }
       const v = getAt(r, segs);
       return v === undefined ? null : applyQuery(v, query);
     }
