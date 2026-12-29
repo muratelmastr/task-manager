@@ -7,6 +7,7 @@
 
 const { encodeKey, isObject } = require('./tree');
 const { sendMail, buildCommentMail, fullName, MailError } = require('./mail');
+const { resolveBoardPermissions, taskBoardId, boardContextLabel } = require('./hierarchy');
 
 const MAX_KEY = 120;
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,24 +51,31 @@ async function handleCommentNotify(deps, { email, body }) {
     const comment = root.comments && isObject(root.comments[key]) ? root.comments[key][cid] : null;
     const skip = (reason) => ({ status: 200, body: { status: 'skipped', reason } });
     if (!task) return skip('not-found');
+    const bid = taskBoardId(root, task);
+    if (!resolveBoardPermissions(root, email, bid).comment) {
+      return { status: 403, body: { error: 'Bu board için yorum bildirimi gönderme yetkiniz yok.' } };
+    }
     if (!isObject(comment)) return skip('no-comment');
     if (comment.yazan !== caller.kullaniciAdi) return { status: 403, body: { error: 'Yalnızca kendi yorumunuz için bildirim gönderilebilir.' } };
 
+    // Only users who can actually view this board may be mentioned or notified.
+    const boardUsers = users.filter((u) => resolveBoardPermissions(root, u.email, bid).view);
     const mailed = (root.commentMails && isObject(root.commentMails[key]) && isObject(root.commentMails[key][cid])) ? root.commentMails[key][cid] : {};
-    const recipients = mentionedUsers(comment.metin, users).map((u) => ({ user: u, reason: 'mention' }));
+    const recipients = mentionedUsers(comment.metin, boardUsers).map((u) => ({ user: u, reason: 'mention' }));
     // The owner hears about new comments only; an edit notifies newly tagged people only.
-    const owner = !comment.duzenlenme && task.sahip ? users.find((u) => u.kullaniciAdi === task.sahip) : null;
+    const owner = !comment.duzenlenme && task.sahip ? boardUsers.find((u) => u.kullaniciAdi === task.sahip) : null;
     if (owner && !recipients.some((r) => r.user === owner)) recipients.push({ user: owner, reason: 'owner' });
     const todo = recipients.filter((r) => r.user.kullaniciAdi !== caller.kullaniciAdi && !mailed[encodeKey(r.user.kullaniciAdi)]);
     if (!todo.length) return skip('nobody');
 
     const redirected = !!mail.redirectTo;
     const link = task.no ? `${appUrl}?gorev=${task.no}&yorum=${encodeURIComponent(commentId)}` : appUrl;
-    const mentionRe = mentionRegex(users.map((u) => u.kullaniciAdi));
+    const mentionRe = mentionRegex(boardUsers.map((u) => u.kullaniciAdi));
+    const boardLabel = boardContextLabel(root, bid);
     const sent = [];
     const failed = [];
     for (const { user, reason } of todo) {
-      const m = buildCommentMail({ task, comment, caller, recipient: user, reason, link, redirected, mentionRe, edited: !!comment.duzenlenme });
+      const m = buildCommentMail({ task, comment, caller, recipient: user, reason, link, redirected, mentionRe, edited: !!comment.duzenlenme, boardLabel });
       try {
         await sendMail(mail, {
           to: redirected ? mail.redirectTo : user.email,

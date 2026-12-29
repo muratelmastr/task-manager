@@ -4,6 +4,9 @@
   "private": true,
   "description": "SkyTrack – Azure Functions backend (data API, sign-in, assignment mails, backups)",
   "main": "src/functions/*.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "engines": {
     "node": ">=20"
   },

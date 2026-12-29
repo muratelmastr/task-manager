@@ -7,6 +7,7 @@
 
 const { isObject } = require('./tree');
 const { sendMail, buildOverdueMail, fullName } = require('./mail');
+const { resolveBoardPermissions, taskBoardId, boardContextLabel } = require('./hierarchy');
 
 const DONE = 'Tamamlandı';
 const ZONE = 'Europe/Istanbul';
@@ -27,8 +28,10 @@ function collectOverdue(root, today) {
     if (days < 0) continue;
     const user = byName.get(t.sahip);
     if (!user || !String(t.gorev || '').trim()) continue;
+    const bid = taskBoardId(root, t);
+    if (!resolveBoardPermissions(root, user.email, bid).view) continue;
     if (!groups.has(user.email)) groups.set(user.email, { user, tasks: [] });
-    groups.get(user.email).tasks.push({ id: t.id, no: t.no || null, gorev: t.gorev, tamamlanmaTarihi: t.tamamlanmaTarihi, days });
+    groups.get(user.email).tasks.push({ id: t.id, no: t.no || null, gorev: t.gorev, tamamlanmaTarihi: t.tamamlanmaTarihi, days, boardLabel: boardContextLabel(root, bid) });
   }
   const out = [...groups.values()];
   for (const g of out) g.tasks.sort((a, b) => b.days - a.days || (a.no || 1e9) - (b.no || 1e9));

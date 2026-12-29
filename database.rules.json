@@ -12,6 +12,9 @@
         "id": {
           ".validate": "newData.isString() && newData.val().length <= 120"
         },
+        "boardId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+        },
         "gorev": {
           ".validate": "newData.isString() && newData.val().length <= 1000"
         },
@@ -207,6 +210,9 @@
       "$id": {
         ".write": "auth != null && auth.token.email != null && root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E')).exists() && ((!data.exists() && newData.child('kullanici').val() === root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E') + '/kullaniciAdi').val()) || (data.exists() && data.child('kullanici').val() === root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E') + '/kullaniciAdi').val() && data.child('gun').val() >= now / 86400000 - 31 && (!newData.exists() || newData.child('kullanici').val() === root.child('users/' + auth.token.email.toLowerCase().replace('.', '%2E') + '/kullaniciAdi').val())))",
         ".validate": "$id.length <= 64 && newData.hasChildren(['gorevId', 'kullanici', 'tarih', 'gun', 'saat']) && newData.child('gun').val() >= now / 86400000 - 31 && newData.child('gun').val() <= now / 86400000 + 1",
+        "boardId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+        },
         "gorevId": {
           ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120"
         },

@@ -113,6 +113,7 @@
     if (!isIso(tarih) || !(saat > 0) || !str(v.gorevId)) return null;
     return {
       id,
+      boardId: str(v.boardId),
       gorevId: str(v.gorevId),
       kullanici: str(v.kullanici),
       tarih,
@@ -131,10 +132,12 @@
     .filter(Boolean);
 
   // app: { $, el, icon, iconButton, toast, uid, store(), tasks(), lists(), directory(), me(), fullNameOf(username),
-  //        buildAvatar, toneFor, DONE, openTask(task), loadSheetJs, download, onEntriesChanged(taskId), isVisible() }
+  //        buildAvatar, toneFor, DONE, openTask(task), loadSheetJs, download, onEntriesChanged(taskId), isVisible(),
+  //        scopeBoardIds?(scope), boardLabel?(boardId), scopeLabels?(), canTimesheet?(boardId), activeBoardId?() }
   function create(app) {
     const { $, el, icon } = app;
     const S = {
+      scope: 'board',
       tab: 'entries',
       preset: 'thisMonth',
       custom: presetRange('thisMonth'),
@@ -151,16 +154,20 @@
 
     const taskOf = (id) => app.tasks().find((t) => t.id === id) || null;
     const entryTask = (e) => taskOf(e.gorevId);
+    const entryBoardId = (e) => { const t = entryTask(e); return (t && t.boardId) || e.boardId || 'board-default'; };
+    const entryBoardLabel = (e) => (app.boardLabel ? app.boardLabel(entryBoardId(e)) : '');
     const entryAlan = (e) => { const t = entryTask(e); return t ? t.alan : e.alan; };
     const entryTitle = (e) => { const t = entryTask(e); return (t ? t.gorev : e.gorevAdi) || '(İsimsiz görev)'; };
     const entryNo = (e) => { const t = entryTask(e); return (t && t.no) || e.gorevNo || null; };
+    const canLogOnBoard = (bid) => (!app.canTimesheet ? true : app.canTimesheet(bid));
     const range = () => presetRange(S.preset, S.custom);
     const sum = (list) => list.reduce((a, e) => a + e.saat, 0);
     const isOwn = (e) => !!app.me() && e.kullanici === app.me();
 
-    // Tasks that can receive time: open ones and those completed within the last 30 days.
+    // Tasks that can receive time: open ones and those completed within the last 30 days on boards with timesheet permission.
     function isSelectable(task) {
       if (!task) return false;
+      if (!canLogOnBoard(task.boardId || 'board-default')) return false;
       if (task.durum !== app.DONE) return true;
       return !!task.completedAt && isoOf(new Date(task.completedAt)) >= minEntryDate();
     }
@@ -211,6 +218,10 @@
     // ---------- Toolbar ----------
 
     function setupToolbar() {
+      const scopeEl = $('#ts-scope');
+      if (scopeEl) {
+        scopeEl.addEventListener('change', (e) => { S.scope = e.target.value; syncToolbar(); renderBody(); });
+      }
       $('#ts-period').addEventListener('change', (e) => {
         S.preset = e.target.value;
         if (S.preset === 'custom') {
@@ -250,6 +261,22 @@
     }
 
     function syncToolbar() {
+      const scopeWrap = $('#ts-scope-wrap');
+      const scopeEl = $('#ts-scope');
+      if (scopeWrap && scopeEl && app.scopeLabels) {
+        const labels = app.scopeLabels();
+        scopeWrap.hidden = !labels.multi;
+        if (labels.multi) {
+          fillSelect(scopeEl, [
+            ['board', labels.board],
+            ['workspace', labels.workspace],
+            ['org', labels.org],
+          ], S.scope);
+          S.scope = scopeEl.value || 'board';
+        } else {
+          S.scope = 'board';
+        }
+      }
       $('#ts-period').value = S.preset;
       $('#ts-custom').hidden = S.preset !== 'custom';
       const mineMode = S.tab === 'entries' && S.mine;
@@ -258,18 +285,26 @@
       $('#ts-kisi-wrap').hidden = mineMode;
       $('#ts-export').hidden = S.tab !== 'report';
 
+      const scoped = scopedEntries();
       const people = new Map((app.directory() || []).map((u) => [u.kullaniciAdi, app.fullNameOf(u.kullaniciAdi)]));
-      for (const e of S.entries || []) if (e.kullanici && !people.has(e.kullanici)) people.set(e.kullanici, app.fullNameOf(e.kullanici));
+      for (const e of scoped) if (e.kullanici && !people.has(e.kullanici)) people.set(e.kullanici, app.fullNameOf(e.kullanici));
       S.kisi = fillSelect($('#ts-kisi'), [['', 'Tümü'], ...people], S.kisi);
       const alanlar = [...app.lists().alan];
-      for (const e of S.entries || []) { const a = entryAlan(e); if (a && !alanlar.includes(a)) alanlar.push(a); }
+      for (const e of scoped) { const a = entryAlan(e); if (a && !alanlar.includes(a)) alanlar.push(a); }
       S.alan = fillSelect($('#ts-alan'), [['', 'Tümü'], ...alanlar.map((a) => [a, a]), [NO_ALAN, '(Alan yok)']], S.alan);
       const [from, to] = range();
       $('#ts-range').textContent = rangeLabel(from, to);
     }
 
+    function scopedEntries() {
+      const list = S.entries || [];
+      if (!app.scopeBoardIds) return list;
+      const ids = app.scopeBoardIds(S.scope);
+      return list.filter((e) => ids.has(entryBoardId(e)));
+    }
+
     function filtered() {
-      let list = S.entries || [];
+      let list = scopedEntries();
       if (S.tab === 'entries' && S.mine) list = list.filter(isOwn);
       else if (S.kisi) list = list.filter((e) => e.kullanici === S.kisi);
       if (S.alan) list = list.filter((e) => (entryAlan(e) || NO_ALAN) === S.alan);
@@ -319,11 +354,12 @@
     }
 
     function emptyState(title, text) {
+      const canAdd = app.tasks().some(isSelectable);
       return el('div', { class: 'empty-state ts-empty' },
         el('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('clock', 'icon-lg')),
         el('p', { class: 'empty-title', textContent: title }),
         el('p', { class: 'empty-text', textContent: text }),
-        el('button', { type: 'button', class: 'btn btn-primary', onclick: () => openEntry({}) }, icon('plus'), 'Zaman gir'));
+        canAdd ? el('button', { type: 'button', class: 'btn btn-primary', onclick: () => openEntry({}) }, icon('plus'), 'Zaman gir') : null);
     }
 
     function buildEntries(list) {
@@ -354,10 +390,14 @@
 
     function buildRow(e, showWho) {
       const own = isOwn(e);
+      const bLabel = S.scope !== 'board' ? entryBoardLabel(e) : '';
       return el('li', { class: `ts-row${own ? ' is-own' : ''}`, dataset: { id: e.id } },
         showWho ? el('span', { class: 'ts-who', title: app.fullNameOf(e.kullanici) }, app.buildAvatar(e.kullanici, 'avatar-sm'), el('span', { class: 'ts-who-name', textContent: app.fullNameOf(e.kullanici) })) : null,
         el('span', { class: 'ts-row-main' },
-          el('span', { class: 'ts-row-task' }, taskLink(e), alanTag(entryAlan(e))),
+          el('span', { class: 'ts-row-task' },
+            taskLink(e),
+            bLabel ? el('span', { class: 'badge ts-board-badge', textContent: bLabel }) : null,
+            alanTag(entryAlan(e))),
           e.not ? el('span', { class: 'ts-note', textContent: e.not }) : null),
         el('span', { class: 'ts-hours', textContent: formatHours(e.saat) }),
         el('span', { class: 'ts-row-actions' }, ...entryActions(e)));
@@ -365,12 +405,15 @@
 
     function entryActions(e) {
       const own = isOwn(e);
-      if (own && canEditDate(e.tarih)) {
+      const allowed = canLogOnBoard(entryBoardId(e));
+      if (own && allowed && canEditDate(e.tarih)) {
         return [
           app.iconButton('pencil', 'Düzenle', { 'aria-label': 'Girişi düzenle', onclick: () => openEntry({ entry: e }) }),
           app.iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': 'Girişi sil', onclick: () => deleteEntry(e) })];
       }
-      return own ? [el('span', { class: 'settings-lock', title: `${EDIT_DAYS} günden eski girişler değiştirilemez` }, icon('lock', 'icon-sm'))] : [];
+      if (!own) return [];
+      const reason = !allowed ? 'Bu board\'da zaman girişi düzenleme yetkiniz yok' : `${EDIT_DAYS} günden eski girişler değiştirilemez`;
+      return [el('span', { class: 'settings-lock', title: reason }, icon('lock', 'icon-sm'))];
     }
 
     // ---------- Task details: "Süre Girişleri" tab ----------
@@ -495,10 +538,23 @@
       const grid = el('div', { class: 'ts-report-grid' },
         reportTable('Kişi bazında', 'user', [{ label: 'Kişi' }, { label: 'Süre', cls: 'num' }, { label: 'Giriş', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], personRows, total),
         reportTable('Alan bazında', 'board', [{ label: 'Alan' }, { label: 'Süre', cls: 'num' }, { label: 'Kişi', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], alanRows, total));
+      const parts = [kpis, grid];
+      if (S.scope !== 'board') {
+        const byBoard = groupBy(list, (e) => entryBoardId(e));
+        const boardRows = byBoard.map((g) => el('tr', { dataset: { key: g.key } },
+          el('td', {}, el('span', { class: 'tag tone-blue', textContent: (app.boardLabel && app.boardLabel(g.key)) || g.key })),
+          el('td', { class: 'num strong', textContent: formatHours(g.hours) }),
+          el('td', { class: 'num', textContent: String(g.people.size) }),
+          el('td', {}, bar(g.hours, total))));
+        const boardCard = reportTable('Board bazında', 'layers', [{ label: 'Board' }, { label: 'Süre', cls: 'num' }, { label: 'Kişi', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], boardRows, total);
+        boardCard.classList.add('ts-report-wide');
+        parts.push(boardCard);
+      }
       const tasks = reportTable('Görev bazında', 'list', [{ label: 'Görev' }, { label: 'Alan' }, { label: 'Süre', cls: 'num' }, { label: 'Kişi', cls: 'num' }, { label: 'Pay', cls: 'bar-col' }], taskRows, total);
       tasks.classList.add('ts-report-wide');
       makeCollapsible(tasks, 'tasks', 'Görev bazında');
-      return [kpis, grid, tasks, buildMatrix(list, byPerson, byAlan, total), makeCollapsible(buildDaily(list), 'daily', 'Gün bazında')];
+      parts.push(tasks, buildMatrix(list, byPerson, byAlan, total), makeCollapsible(buildDaily(list), 'daily', 'Gün bazında'));
+      return parts;
     }
 
     // Day × person hours for the selected period (days up to today; every team member as a column).
@@ -593,8 +649,8 @@
       }
       const [from, to] = range();
       const sorted = [...list].sort((a, b) => a.tarih.localeCompare(b.tarih) || a.kullanici.localeCompare(b.kullanici));
-      const entriesAoa = [['Efor Tarihi', 'Kayıt Tarihi', 'Kullanıcı', 'Ad Soyad', 'No', 'Görev', 'Alan', 'Saat', 'Not'],
-        ...sorted.map((e) => [e.tarih, stampOf(e.createdAt), e.kullanici, app.fullNameOf(e.kullanici), entryNo(e) || '', entryTitle(e), entryAlan(e) || '', e.saat, e.not])];
+      const entriesAoa = [['Efor Tarihi', 'Kayıt Tarihi', 'Board', 'Kullanıcı', 'Ad Soyad', 'No', 'Görev', 'Alan', 'Saat', 'Not'],
+        ...sorted.map((e) => [e.tarih, stampOf(e.createdAt), entryBoardLabel(e), e.kullanici, app.fullNameOf(e.kullanici), entryNo(e) || '', entryTitle(e), entryAlan(e) || '', e.saat, e.not])];
       const byPerson = groupBy(list, (e) => e.kullanici);
       const byAlan = groupBy(list, (e) => entryAlan(e) || '');
       const byTask = groupBy(list, (e) => e.gorevId);
@@ -606,7 +662,11 @@
         ws['!cols'] = cols.map((wch) => ({ wch }));
         XLSX.utils.book_append_sheet(wb, ws, name);
       };
-      add('Girişler', entriesAoa, [12, 17, 12, 20, 6, 44, 22, 8, 50]);
+      add('Girişler', entriesAoa, [12, 17, 24, 12, 20, 6, 44, 22, 8, 50]);
+      if (S.scope !== 'board') {
+        const byBoard = groupBy(list, (e) => entryBoardId(e));
+        add('Board', [['Board', 'Saat', 'Kişi sayısı', 'Pay (%)'], ...byBoard.map((g) => [(app.boardLabel && app.boardLabel(g.key)) || g.key, g.hours, g.people.size, share(g.hours)]), ['Toplam', total, '', 100]], [28, 10, 12, 10]);
+      }
       add('Kişi', [['Kişi', 'Ad Soyad', 'Saat', 'Giriş', 'Pay (%)'], ...byPerson.map((g) => [g.key, app.fullNameOf(g.key), g.hours, g.count, share(g.hours)]), ['Toplam', '', total, list.length, 100]], [12, 22, 10, 8, 10]);
       add('Alan', [['Alan', 'Saat', 'Kişi sayısı', 'Pay (%)'], ...byAlan.map((g) => [g.key || '(Alan yok)', g.hours, g.people.size, share(g.hours)]), ['Toplam', total, '', 100]], [26, 10, 12, 10]);
       add('Görev', [['No', 'Görev', 'Alan', 'Saat', 'Kişi sayısı', 'Pay (%)'], ...byTask.map((g) => [entryNo(g.sample) || '', entryTitle(g.sample), entryAlan(g.sample) || '', g.hours, g.people.size, share(g.hours)]), ['', 'Toplam', '', total, '', 100]], [6, 44, 22, 10, 12, 10]);
@@ -646,8 +706,12 @@
 
     function candidateTasks() {
       const me = app.me();
+      const activeBid = app.activeBoardId ? app.activeBoardId() : null;
       const list = app.tasks().filter((t) => isSelectable(t) || t.id === dlg.taskId);
       return list.sort((a, b) => {
+        const ab = activeBid && a.boardId === activeBid ? 0 : 1;
+        const bb = activeBid && b.boardId === activeBid ? 0 : 1;
+        if (ab !== bb) return ab - bb;
         const am = a.sahip === me ? 0 : 1;
         const bm = b.sahip === me ? 0 : 1;
         if (am !== bm) return am - bm;
@@ -817,7 +881,9 @@
         }
         const id = dlg.entry ? dlg.entry.id : app.uid();
         const now = new Date().toISOString();
+        const bid = (task && task.boardId) || (dlg.entry && dlg.entry.boardId) || (app.activeBoardId && app.activeBoardId()) || 'board-default';
         const value = {
+          boardId: bid,
           gorevId: dlg.taskId,
           kullanici: me,
           tarih,

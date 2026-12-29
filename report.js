@@ -8,18 +8,27 @@
 
   const NONE = '__none__';
 
-  // app: { $, el, icon, DONE, tasks(), lists(), fullNameOf(name), buildAvatar, toneFor, loadSheetJs, isLoading() }
+  // app: { $, el, icon, DONE, tasks(), lists(), fullNameOf(name), buildAvatar, toneFor, loadSheetJs, isLoading(),
+  //        scopeBoardIds?(scope), boardLabel?(boardId), scopeLabels?() }
   function create(app) {
     const { $, el, icon, DONE } = app;
     const U = window.TaskTimesheet.util;
     const num = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 });
-    const S = { preset: 'thisMonth', custom: U.presetRange('thisMonth'), kisi: '', alan: '' };
+    const S = { scope: 'board', preset: 'thisMonth', custom: U.presetRange('thisMonth'), kisi: '', alan: '' };
 
     const range = () => U.presetRange(S.preset, S.custom);
     const dayOf = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : U.isoOf(d); };
     const ownerName = (key) => (key ? app.fullNameOf(key) : '(Atanmamış)');
     const alanName = (key) => key || '(Alan yok)';
+    const boardName = (id) => (app.boardLabel ? app.boardLabel(id) : '') || '(Board)';
     const pct = (part, whole) => (whole ? Math.round((part / whole) * 100) : 0);
+
+    function scopedTasks() {
+      const all = app.tasks();
+      if (!app.scopeBoardIds) return all;
+      const ids = app.scopeBoardIds(S.scope);
+      return all.filter((t) => ids.has(t.boardId || 'board-default'));
+    }
 
     // ---------- Metrics ----------
 
@@ -29,7 +38,7 @@
       const today = U.todayIso();
       const ref = to < today ? to : today;
       const rows = [];
-      for (const t of app.tasks()) {
+      for (const t of scopedTasks()) {
         const done = t.durum === DONE;
         const closedDay = done ? dayOf(t.completedAt) : null;
         if (done && !closedDay) continue; // completion date unknown (old data)
@@ -79,10 +88,15 @@
     }
     const byPerson = (rows) => groupBy(rows, (r) => r.task.sahip || '', ownerName);
     const byAlan = (rows) => groupBy(rows, (r) => r.task.alan || '', alanName);
+    const byBoard = (rows) => groupBy(rows, (r) => r.task.boardId || 'board-default', boardName);
 
     // ---------- Toolbar ----------
 
     function setupToolbar() {
+      const scopeEl = $('#rp-scope');
+      if (scopeEl) {
+        scopeEl.addEventListener('change', (e) => { S.scope = e.target.value; render(); });
+      }
       $('#rp-period').addEventListener('change', (e) => {
         S.preset = e.target.value;
         if (S.preset === 'custom') {
@@ -115,11 +129,28 @@
     }
 
     function syncToolbar() {
+      const scopeWrap = $('#rp-scope-wrap');
+      const scopeEl = $('#rp-scope');
+      if (scopeWrap && scopeEl && app.scopeLabels) {
+        const labels = app.scopeLabels();
+        scopeWrap.hidden = !labels.multi;
+        if (labels.multi) {
+          fillSelect(scopeEl, [
+            ['board', labels.board],
+            ['workspace', labels.workspace],
+            ['org', labels.org],
+          ], S.scope);
+          S.scope = scopeEl.value || 'board';
+        } else {
+          S.scope = 'board';
+        }
+      }
       $('#rp-period').value = S.preset;
       $('#rp-custom').hidden = S.preset !== 'custom';
+      const tasks = scopedTasks();
       const owners = [...app.lists().sahip];
       const alanlar = [...app.lists().alan];
-      for (const t of app.tasks()) {
+      for (const t of tasks) {
         if (t.sahip && !owners.includes(t.sahip)) owners.push(t.sahip);
         if (t.alan && !alanlar.includes(t.alan)) alanlar.push(t.alan);
       }
@@ -213,7 +244,17 @@
       const grid = el('div', { class: 'ts-report-grid rp-grid' },
         countTable('Kişi bazında', 'user', 'Kişi', people, whoCell, total),
         countTable('Alan bazında', 'board', 'Alan', alanlar, alanTag, total));
-      return [kpis, grid, buildMatrix(rows, people, alanlar, total)];
+      const parts = [kpis, grid];
+      if (S.scope !== 'board') {
+        const boardGroups = byBoard(rows);
+        if (boardGroups.length) {
+          const boardCard = countTable('Board bazında', 'layers', 'Board', boardGroups, (id) => el('span', { class: 'tag tone-blue', textContent: boardName(id) }), total);
+          boardCard.classList.add('ts-report-wide');
+          parts.push(boardCard);
+        }
+      }
+      parts.push(buildMatrix(rows, people, alanlar, total));
+      return parts;
     }
 
     function buildMatrix(rows, people, alanlar, total) {
@@ -270,10 +311,15 @@
       const countHead = ['Çalışılan', 'Kapatılan', 'Devam eden', 'Yeni', 'Geciken', 'Kapanma (%)'];
       const counts = (c) => [c.worked, c.closed, c.ongoing, c.created, c.overdue, pct(c.closed, c.worked)];
       const orNull = (d) => (d && d !== '0000-01-01' ? d : '');
-      add('Görevler', [['No', 'Görev', 'Alan', 'Sahip', 'Ad Soyad', 'Dönem sonunda', 'Şu anki durum', 'Oluşturma', 'Tamamlanma tarihi', 'Kapanış'],
-        ...sortRows(rows).map((r) => [r.task.no || '', r.task.gorev, r.task.alan, r.task.sahip, r.task.sahip ? app.fullNameOf(r.task.sahip) : '',
+      add('Görevler', [['No', 'Board', 'Görev', 'Alan', 'Sahip', 'Ad Soyad', 'Dönem sonunda', 'Şu anki durum', 'Oluşturma', 'Tamamlanma tarihi', 'Kapanış'],
+        ...sortRows(rows).map((r) => [r.task.no || '', boardName(r.task.boardId || 'board-default'), r.task.gorev, r.task.alan, r.task.sahip, r.task.sahip ? app.fullNameOf(r.task.sahip) : '',
           stateLabel(r), r.task.durum, orNull(r.createdDay), r.task.tamamlanmaTarihi || '', r.closedDay || ''])],
-      [6, 44, 22, 12, 20, 14, 16, 12, 16, 12]);
+      [6, 26, 44, 22, 12, 20, 14, 16, 12, 16, 12]);
+      if (S.scope !== 'board') {
+        const boardGroups = byBoard(rows);
+        add('Board', [['Board', ...countHead], ...boardGroups.map((g) => [boardName(g.key), ...counts(g)]), ['Toplam', ...counts(total)]],
+          [28, 10, 10, 12, 8, 9, 12]);
+      }
       add('Kişi', [['Kişi', 'Ad Soyad', ...countHead], ...people.map((g) => [g.key, ownerName(g.key), ...counts(g)]), ['Toplam', '', ...counts(total)]],
         [12, 22, 10, 10, 12, 8, 9, 12]);
       add('Alan', [['Alan', ...countHead], ...alanlar.map((g) => [alanName(g.key), ...counts(g)]), ['Toplam', ...counts(total)]],

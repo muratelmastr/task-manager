@@ -12,6 +12,7 @@
 const crypto = require('crypto');
 const { encodeKey, isObject } = require('./tree');
 const { sendMail, buildReminderMail, fullName } = require('./mail');
+const { resolveBoardPermissions, accessibleBoardIds, taskBoardId, boardContextLabel } = require('./hierarchy');
 
 const MAX_KEY = 120;
 const MAX_NOTE = 200;
@@ -38,8 +39,14 @@ async function handleReminders(deps, { method, id, email, body, query }) {
 
     if (method === 'GET' && !id) {
       const task = query ? query.get('task') : null;
+      const myBoards = accessibleBoardIds(member.root, me);
       const list = Object.values(itemsOf((await remindersDoc.get()).value))
-        .filter((r) => isObject(r) && r.email === me && (!task || r.gorevId === task))
+        .filter((r) => {
+          if (!isObject(r) || r.email !== me) return false;
+          if (task && r.gorevId !== task) return false;
+          const t = member.root.tasks && member.root.tasks[encodeKey(r.gorevId)];
+          return isObject(t) && myBoards.has(taskBoardId(member.root, t));
+        })
         .sort(byTime)
         .map(view);
       return { status: 200, body: { reminders: list } };
@@ -58,6 +65,9 @@ async function handleReminders(deps, { method, id, email, body, query }) {
       if (note.length > MAX_NOTE) return bad(`Not en fazla ${MAX_NOTE} karakter olabilir.`);
       const task = member.root.tasks && member.root.tasks[encodeKey(taskId)];
       if (!isObject(task)) return { status: 404, body: { error: 'Görev bulunamadı.' } };
+      if (!resolveBoardPermissions(member.root, me, taskBoardId(member.root, task)).view) {
+        return { status: 403, body: { error: 'Bu göreve erişim yetkiniz yok.' } };
+      }
       const r = { id: crypto.randomUUID(), email: me, gorevId: taskId, zaman: new Date(at).toISOString(), createdAt: new Date(now).toISOString() };
       if (note) r.not = note;
       let full = false;
@@ -107,8 +117,10 @@ async function runDueReminders(deps) {
   for (const r of due) {
     const user = users.find((u) => String(u.email).toLowerCase() === r.email);
     const task = root.tasks && root.tasks[encodeKey(r.gorevId)];
-    if (!user || !isObject(task)) {
-      report.dropped.push({ id: r.id, email: r.email, reason: user ? 'no-task' : 'no-user' });
+    const bid = isObject(task) ? taskBoardId(root, task) : '';
+    const hasAccess = user && isObject(task) && resolveBoardPermissions(root, user.email, bid).view;
+    if (!user || !isObject(task) || !hasAccess) {
+      report.dropped.push({ id: r.id, email: r.email, reason: !user ? 'no-user' : !isObject(task) ? 'no-task' : 'no-access' });
       changes.set(r.id, null);
       continue;
     }
@@ -117,7 +129,8 @@ async function runDueReminders(deps) {
       const redirected = !!deps.mail.redirectTo;
       const owner = task.sahip ? users.find((u) => u.kullaniciAdi === task.sahip) || null : null;
       const link = task.no ? `${deps.appUrl}?gorev=${task.no}` : deps.appUrl;
-      const m = buildReminderMail({ reminder: r, task, user, owner, link, redirected });
+      const boardLabel = boardContextLabel(root, bid);
+      const m = buildReminderMail({ reminder: r, task, user, owner, link, redirected, boardLabel });
       await sendMail(deps.mail, {
         to: redirected ? deps.mail.redirectTo : user.email,
         toName: redirected ? '' : fullName(user),

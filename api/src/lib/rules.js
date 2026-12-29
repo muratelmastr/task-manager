@@ -5,6 +5,13 @@
 // request (newRoot already contains all writes of the request, like Firebase's newData/root).
 
 const { getAt, splitPath, isObject } = require('./tree');
+const {
+  isMigrated,
+  resolveBoardPermissions,
+  taskBoardId,
+  timesheetBoardId,
+  fallbackBoardIdOf,
+} = require('./hierarchy');
 
 const COLLECTIONS = ['users', 'tasks', 'lists', 'taskNumbers', 'details', 'attachments', 'files', 'timesheets', 'assignmentMails', 'comments', 'commentMails', 'logs'];
 const MAX_COMMENT = 600;
@@ -27,8 +34,25 @@ function fieldsOk(oldRec, newRec, validators) {
   return true;
 }
 
+function changedFields(oldRec, newRec) {
+  const keys = new Set([...Object.keys(isObject(oldRec) ? oldRec : {}), ...Object.keys(isObject(newRec) ? newRec : {})]);
+  const out = [];
+  for (const k of keys) {
+    if (!same(isObject(oldRec) ? oldRec[k] : undefined, isObject(newRec) ? newRec[k] : undefined)) out.push(k);
+  }
+  return out;
+}
+
+function emailForActor(root, me, email) {
+  if (email) return String(email).toLowerCase();
+  if (!isObject(root) || !isObject(root.users) || !me) return '';
+  const u = Object.values(root.users).find((x) => isObject(x) && x.kullaniciAdi === me && x.email);
+  return u ? String(u.email).toLowerCase() : '';
+}
+
 const TASK_FIELDS = {
   id: (v) => isStr(v, 120),
+  boardId: (v) => isStr(v, 64, 1),
   gorev: (v) => isStr(v, 1000),
   alan: (v) => isStr(v, 200),
   sahip: (v) => isStr(v, 200),
@@ -65,6 +89,7 @@ const ATTACHMENT_FIELDS = {
   parca: (v) => isNum(v) && v >= 1 && v <= 40,
 };
 const TIMESHEET_FIELDS = {
+  boardId: (v) => isStr(v, 64, 1),
   gorevId: (v) => isStr(v, 120, 1),
   kullanici: (v) => isStr(v, 120, 1),
   tarih: isDate,
@@ -86,67 +111,164 @@ function canRead(segs) {
   return segs.length > 0 && COLLECTIONS.includes(segs[0]);
 }
 
-function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now()) {
+function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now(), email = null) {
   const segs = splitPath(path);
   const [coll, key] = segs;
   if (!coll || !key || !me) return false; // no .write at the root or on whole collections
   const oldV = getAt(oldRoot, [coll, key]);
   const newV = getAt(newRoot, [coll, key]);
   const today = nowMs / DAY_MS;
+  const migrated = isMigrated(oldRoot) || isMigrated(newRoot);
+  const actorEmail = emailForActor(oldRoot, me, email) || emailForActor(newRoot, me, email);
+  const permsOn = (root, bid) => (migrated ? resolveBoardPermissions(root, actorEmail, bid) : { view: true, createTask: true, editTask: true, deleteTask: true, comment: true, timesheet: true, manageLists: true });
 
   switch (coll) {
     case 'tasks': {
-      if (newV == null) return !(oldV && oldV.durum === DONE);
+      if (newV == null) {
+        if (oldV && oldV.durum === DONE) return false;
+        if (!oldV) return true;
+        return permsOn(oldRoot, taskBoardId(oldRoot, oldV)).deleteTask;
+      }
       if (key.length > 120 || !has(newV, ['id', 'gorev', 'durum'])) return false;
       if (oldV && oldV.createdBy !== undefined && newV.createdBy !== oldV.createdBy) return false;
       if (oldV && oldV.no !== undefined && newV.no !== oldV.no) return false;
-      return fieldsOk(oldV, newV, TASK_FIELDS);
+      if (!fieldsOk(oldV, newV, TASK_FIELDS)) return false;
+
+      const newBid = taskBoardId(newRoot, newV);
+      if (migrated && (!isObject(newRoot.boards) || !isObject(newRoot.boards[newBid]))) return false;
+      if (!oldV) {
+        return permsOn(newRoot, newBid).createTask;
+      }
+      const oldBid = taskBoardId(oldRoot, oldV);
+      const oldPerms = permsOn(oldRoot, oldBid);
+      if (oldBid !== newBid) {
+        if (!migrated) return false;
+        const srcB = oldRoot.boards && oldRoot.boards[oldBid];
+        const dstB = newRoot.boards && newRoot.boards[newBid];
+        if (!isObject(srcB) || !isObject(dstB) || srcB.orgId !== dstB.orgId) return false;
+        return oldPerms.editTask && permsOn(newRoot, newBid).createTask;
+      }
+      const diff = changedFields(oldV, newV);
+      if (!diff.length) return oldPerms.view;
+      // Allow comment-only users to sync yorumSayisi (+ updatedAt) when adding/deleting their own comments.
+      if (diff.every((f) => f === 'yorumSayisi' || f === 'updatedAt')) return oldPerms.comment || oldPerms.editTask;
+      // Allow task creators (without full editTask) to claim the initial task number or save initial desc/attachment counters.
+      if (diff.every((f) => f === 'no') && oldV.no === undefined) return oldPerms.editTask || oldPerms.createTask;
+      if (oldV.createdBy === me && diff.every((f) => f === 'aciklamaVar' || f === 'ekSayisi' || f === 'updatedAt')) {
+        return oldPerms.editTask || oldPerms.createTask;
+      }
+      return oldPerms.editTask;
     }
-    case 'lists':
-      return newV != null && ['alan', 'sahip', 'durum', 'ortam'].includes(key) && isStr(newV, 20000);
-    case 'taskNumbers':
-      return oldV === undefined && newV != null && /^[1-9][0-9]{0,6}$/.test(key) && isStr(newV, 120);
-    case 'details':
-      if (newV == null) return true;
-      return key.length <= 120 && has(newV, ['aciklama']) && fieldsOk(oldV, newV, DETAIL_FIELDS);
-    case 'assignmentMails':
-      if (newV == null) return true;
-      return key.length <= 120 && has(newV, ['sahip', 'at']) && fieldsOk(oldV, newV, MAIL_FIELDS);
+    case 'lists': {
+      if (!(newV != null && ['alan', 'sahip', 'durum', 'ortam'].includes(key) && isStr(newV, 20000))) return false;
+      if (!migrated) return true;
+      return permsOn(oldRoot, fallbackBoardIdOf(oldRoot)).manageLists;
+    }
+    case 'taskNumbers': {
+      if (!(oldV === undefined && newV != null && /^[1-9][0-9]{0,6}$/.test(key) && isStr(newV, 120))) return false;
+      if (!migrated) return true;
+      const t = isObject(newRoot.tasks) ? (newRoot.tasks[newV] || Object.values(newRoot.tasks).find((x) => isObject(x) && x.id === newV)) : null;
+      if (isObject(t)) {
+        const p = permsOn(newRoot, taskBoardId(newRoot, t));
+        return p.createTask || p.editTask;
+      }
+      return Object.keys(isObject(newRoot.boards) ? newRoot.boards : {}).some((bid) => {
+        const p = permsOn(newRoot, bid);
+        return p.createTask || p.editTask;
+      });
+    }
+    case 'details': {
+      const oldTask = getAt(oldRoot, ['tasks', key]);
+      const newTask = getAt(newRoot, ['tasks', key]);
+      if (newV == null) {
+        if (!oldTask && !newTask) return true;
+        const p = permsOn(oldRoot, taskBoardId(oldRoot, oldTask || newTask));
+        return newTask == null ? p.deleteTask : p.editTask;
+      }
+      if (!(key.length <= 120 && has(newV, ['aciklama']) && fieldsOk(oldV, newV, DETAIL_FIELDS))) return false;
+      if (!migrated) return true;
+      const task = newTask || oldTask;
+      if (!isObject(task)) return false;
+      const p = permsOn(newRoot, taskBoardId(newRoot, task));
+      if (p.editTask) return true;
+      // Allow createTask-only users to save description on a newly created task.
+      return p.createTask && oldV == null && (!oldTask || task.createdBy === me);
+    }
+    case 'assignmentMails': {
+      if (newV != null && !(key.length <= 120 && has(newV, ['sahip', 'at']) && fieldsOk(oldV, newV, MAIL_FIELDS))) return false;
+      if (!migrated) return true;
+      const task = getAt(newRoot, ['tasks', key]) || getAt(oldRoot, ['tasks', key]);
+      if (!isObject(task)) return newV == null;
+      const p = permsOn(newRoot, taskBoardId(newRoot, task));
+      return p.editTask || p.createTask || (newV == null && p.deleteTask);
+    }
     case 'timesheets': {
       if (oldV == null && newV == null) return true;
       const writeOk = (oldV == null && newV && newV.kullanici === me)
         || (oldV && oldV.kullanici === me && oldV.gun >= today - 31 && (newV == null || newV.kullanici === me));
       if (!writeOk) return false;
-      if (newV == null) return true;
-      return key.length <= 64 && has(newV, ['gorevId', 'kullanici', 'tarih', 'gun', 'saat'])
+      if (newV == null) {
+        return !migrated || permsOn(oldRoot, timesheetBoardId(oldRoot, oldV)).timesheet;
+      }
+      const valid = key.length <= 64 && has(newV, ['gorevId', 'kullanici', 'tarih', 'gun', 'saat'])
         && newV.gun >= today - 31 && newV.gun <= today + 1 && fieldsOk(oldV, newV, TIMESHEET_FIELDS);
+      if (!valid) return false;
+      if (!migrated) return true;
+      const targetBid = timesheetBoardId(newRoot, newV);
+      if (!isObject(newRoot.boards) || !isObject(newRoot.boards[targetBid])) return false;
+      // If the referenced task exists, ensure boardId matches the task's board.
+      const task = isObject(newRoot.tasks)
+        ? Object.values(newRoot.tasks).find((t) => isObject(t) && t.id === newV.gorevId)
+        : null;
+      if (task && newV.boardId && newV.boardId !== taskBoardId(newRoot, task)) return false;
+      return permsOn(newRoot, task ? taskBoardId(newRoot, task) : targetBid).timesheet;
     }
     case 'comments': {
+      const oldTask = getAt(oldRoot, ['tasks', key]);
+      const newTask = getAt(newRoot, ['tasks', key]);
       // $key level: a deleted task takes its comments with it.
-      if (newV == null && getAt(newRoot, ['tasks', key]) == null) return true;
+      if (newV == null && newTask == null) {
+        return !migrated || !oldTask || permsOn(oldRoot, taskBoardId(oldRoot, oldTask)).deleteTask;
+      }
       if (segs.length < 3) return false;
       const cid = segs[2];
       const o = getAt(oldRoot, [coll, key, cid]);
       const n = getAt(newRoot, [coll, key, cid]);
       // Everyone writes only their own comments; the author never changes.
-      const ok = (o == null && n && n.yazan === me && getAt(newRoot, ['tasks', key]) != null)
+      const ok = (o == null && n && n.yazan === me && newTask != null)
         || (o != null && o.yazan === me && (n == null || n.yazan === me));
       if (!ok) return false;
+      if (migrated) {
+        const task = newTask || oldTask;
+        if (!isObject(task) || !permsOn(newRoot, taskBoardId(newRoot, task)).comment) return false;
+      }
       if (n == null) return true;
       return cid.length <= 64 && has(n, ['yazan', 'metin', 'tarih']) && (o == null || n.tarih === o.tarih) && fieldsOk(o, n, COMMENT_FIELDS);
     }
-    case 'commentMails':
+    case 'commentMails': {
       // Written by the comment-notify function only; removed together with the task.
-      return newV == null && getAt(newRoot, ['tasks', key]) == null;
+      const oldTask = getAt(oldRoot, ['tasks', key]);
+      return newV == null && getAt(newRoot, ['tasks', key]) == null
+        && (!migrated || !oldTask || permsOn(oldRoot, taskBoardId(oldRoot, oldTask)).deleteTask);
+    }
     case 'attachments':
     case 'files': {
+      const oldTask = getAt(oldRoot, ['tasks', key]);
+      const newTask = getAt(newRoot, ['tasks', key]);
       // $key level: a deleted task takes all of its attachments with it.
-      const cascade = newV == null && getAt(newRoot, ['tasks', key]) == null;
-      if (cascade) return true;
+      const cascade = newV == null && newTask == null;
+      if (cascade) return !migrated || !oldTask || permsOn(oldRoot, taskBoardId(oldRoot, oldTask)).deleteTask;
       if (segs.length < 3) return false;
       const fid = segs[2];
       const o = getAt(oldRoot, [coll, key, fid]);
       const n = getAt(newRoot, [coll, key, fid]);
+      if (migrated) {
+        const task = newTask || oldTask;
+        if (!isObject(task)) return false;
+        const p = permsOn(newRoot, taskBoardId(newRoot, task));
+        const allowed = p.editTask || (p.createTask && task.createdBy === me && o == null);
+        if (!allowed) return false;
+      }
       if (coll === 'attachments') {
         const ok = (o == null && n && n.yukleyen === me) || (o != null && n == null && o.yukleyen === me);
         if (!ok) return false;
@@ -168,7 +290,7 @@ function canWrite(path, oldRoot, newRoot, me, nowMs = Date.now()) {
       return true;
     }
     default:
-      return false; // users and logs (written by the server, logs.js) are read-only; unknown collections are closed
+      return false; // users, logs, organizations, workspaces, boards are closed here
   }
 }
 

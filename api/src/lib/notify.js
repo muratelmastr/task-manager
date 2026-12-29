@@ -5,6 +5,7 @@
 
 const { encodeKey, isObject } = require('./tree');
 const { sendMail, buildAssignmentMail, fullName, MailError } = require('./mail');
+const { resolveBoardPermissions, taskBoardId, boardContextLabel } = require('./hierarchy');
 
 const MAX_KEY = 120;
 
@@ -24,17 +25,24 @@ async function handleNotify(deps, { email, body }) {
     const task = root.tasks && root.tasks[key];
     const skip = (reason) => ({ status: 200, body: { status: 'skipped', reason } });
     if (!task) return skip('not-found');
+    const bid = taskBoardId(root, task);
+    const callerPerms = resolveBoardPermissions(root, email, bid);
+    if (!callerPerms.view || (!callerPerms.editTask && !callerPerms.createTask)) {
+      return { status: 403, body: { error: 'Bu board için atama bildirimi gönderme yetkiniz yok.' } };
+    }
     if (!task.sahip) return skip('no-owner');
     if (!String(task.gorev || '').trim()) return skip('no-title');
     const owner = users.find((u) => u.kullaniciAdi === task.sahip);
     if (!owner || !owner.email) return skip('unknown-owner');
+    if (!resolveBoardPermissions(root, owner.email, bid).view) return skip('owner-no-access');
     if (owner.kullaniciAdi === caller.kullaniciAdi) return skip('self');
     const sent = root.assignmentMails && root.assignmentMails[key];
     if (sent && sent.sahip === task.sahip) return skip('already-sent');
 
     const redirected = !!mail.redirectTo;
     const link = task.no ? `${appUrl}?gorev=${task.no}` : appUrl;
-    const m = buildAssignmentMail({ task, owner, caller, link, redirected });
+    const boardLabel = boardContextLabel(root, bid);
+    const m = buildAssignmentMail({ task, owner, caller, link, redirected, boardLabel });
     const id = await sendMail(mail, {
       to: redirected ? mail.redirectTo : owner.email,
       toName: redirected ? '' : fullName(owner),

@@ -14,7 +14,7 @@
 
 const { getAt, splitPath, isObject, encodeKey } = require('./tree');
 
-const FIELDS = ['gorev', 'alan', 'sahip', 'durum', 'oncelik', 'ortam', 'tamamlanmaTarihi'];
+const FIELDS = ['gorev', 'alan', 'sahip', 'durum', 'oncelik', 'ortam', 'tamamlanmaTarihi', 'boardId'];
 const PREVIEW = 200;
 const MAX_PER_TASK = 1000;
 

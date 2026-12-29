@@ -27,6 +27,9 @@
   const remindersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/reminders` : '';
   // User management (managers only) is done by the Azure API.
   const usersUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/users` : '';
+  // Organization / Workspace / Board hierarchy, permissions, and scoped parametric lists.
+  const structureUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/structure` : '';
+  const DEFAULT_BOARD_ID = 'board-default';
   // Login notification (saved-session app open; password sign-in notifies server-side).
   const loginNotifyUrl = commentsEnabled ? `${String(config.apiUrl).replace(/\/+$/, '')}/login-notify` : '';
   const COMMENT_NOTIFY_KEY = 'taskManager.commentNotifyPending';
@@ -371,6 +374,7 @@
       if (!durum) durum = firstOpenStatus(lists);
       return {
         id,
+        boardId: str(t.boardId) || DEFAULT_BOARD_ID,
         alan: str(t.alan),
         gorev: str(t.gorev),
         sahip: str(t.sahip),
@@ -402,7 +406,9 @@
     }
 
     const meta = raw.meta && typeof raw.meta === 'object' ? raw.meta : {};
-    return { version: 1, lists, tasks, meta: { lastBackupAt: str(meta.lastBackupAt) || null, nextNo: normalizeNo(meta.nextNo) } };
+    const out = { version: 1, lists, tasks, meta: { lastBackupAt: str(meta.lastBackupAt) || null, nextNo: normalizeNo(meta.nextNo) } };
+    if (raw.hierarchy && typeof raw.hierarchy === 'object') out.hierarchy = raw.hierarchy;
+    return out;
   }
 
   function normalizeNo(v) {
@@ -446,17 +452,23 @@
       const raw = JSON.parse(localStorage.getItem(CLOUD_CACHE_KEY));
       if (raw && raw.data) {
         const remote = raw.remote && raw.remote.tasks && raw.remote.lists ? raw.remote : { tasks: {}, lists: {} };
-        return { data: normalize(raw.data), remote, lastSyncAt: raw.lastSyncAt || null, users: Array.isArray(raw.users) ? raw.users : null };
+        return { data: normalize(raw.data), remote, lastSyncAt: raw.lastSyncAt || null, users: Array.isArray(raw.users) ? raw.users : null, structure: raw.structure || null };
       }
     } catch (err) {
       console.warn('Önbellek okunamadı', err);
     }
-    return { data: seedData(), remote: { tasks: {}, lists: {} }, lastSyncAt: null, users: null };
+    return { data: seedData(), remote: { tasks: {}, lists: {} }, lastSyncAt: null, users: null, structure: null };
   }
 
   function persistCloudCache() {
     try {
-      localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify({ data, remote: cloud.remote, lastSyncAt: cloud.lastSyncAt, users: directory }));
+      localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify({
+        data,
+        remote: cloud.remote,
+        lastSyncAt: cloud.lastSyncAt,
+        users: directory,
+        structure: hierarchy ? hierarchy.structure : null,
+      }));
     } catch (err) {
       console.warn('Önbellek yazılamadı', err);
     }
@@ -470,6 +482,7 @@
     }
     try {
       numberLocalTasks();
+      if (hierarchy && hierarchy.structure) data.hierarchy = hierarchy.structure;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (err) {
       alert(`Veriler kaydedilemedi: ${err.message}`);
@@ -487,6 +500,8 @@
   } : null;
 
   let data;
+  let hierarchy = null;
+  let cachedStructure = null;
   // Team members from /users (signed-in mode only): [{ ad, soyad, kullaniciAdi, email, sira, yonetici, atanabilir }]
   let directory = null;
   let currentUser = null;
@@ -495,6 +510,7 @@
   if (cloud) {
     const cache = loadCloudCache();
     data = cache.data;
+    cachedStructure = cache.structure;
     Object.assign(cloud, { remote: cache.remote, lastSyncAt: cache.lastSyncAt });
     if (auth) setDirectory(cache.users);
   } else {
@@ -502,12 +518,60 @@
     save();
   }
 
+  // Hierarchy accessors (fallback cleanly when hierarchy hasn't loaded yet).
+  const activeBoardId = () => (hierarchy && hierarchy.activeBoardId()) || DEFAULT_BOARD_ID;
+  const hasActiveBoard = () => (!hierarchy ? true : !!hierarchy.activeBoard());
+  const boardTasks = () => {
+    if (hierarchy && !hierarchy.hasAnyBoard()) return [];
+    const bid = activeBoardId();
+    return data.tasks.filter((t) => (t.boardId || DEFAULT_BOARD_ID) === bid);
+  };
+  const myPerms = (bid) => (hierarchy
+    ? hierarchy.boardPerms(bid)
+    : { orgAdmin: !cloud, wsAdmin: !cloud, boardAdmin: !cloud, view: true, createTask: true, editTask: true, deleteTask: true, comment: true, timesheet: true, manageLists: true, canManageBoard: !cloud });
+  const fieldEnabled = (field, bid) => (!hierarchy || hierarchy.isFieldEnabled(field, bid));
+
+  function syncActiveBoardLists() {
+    if (!hierarchy || !hierarchy.activeBoard()) return;
+    const resolved = hierarchy.resolvedLists();
+    for (const k of ['durum', 'alan', 'ortam']) {
+      if (Array.isArray(resolved[k]) && resolved[k].length) data.lists[k] = [...resolved[k]];
+      else if (k === 'alan') data.lists.alan = [];
+    }
+    if (Array.isArray(resolved.sahip)) data.lists.sahip = [...resolved.sahip];
+  }
+
+  function scopeLabelsForReports() {
+    if (!hierarchy || !hierarchy.structure) return { multi: false, board: 'Aktif Board', workspace: 'Aktif Workspace', org: 'Tüm Board\'lar' };
+    const org = hierarchy.activeOrg();
+    const ws = hierarchy.activeWorkspace();
+    const b = hierarchy.activeBoard();
+    const orgBoards = org ? hierarchy.boards().filter((x) => x.orgId === org.id) : [];
+    const wsBoards = ws ? orgBoards.filter((x) => x.workspaceId === ws.id) : [];
+    return {
+      multi: orgBoards.length > 1,
+      board: b ? `Board: ${b.ad}` : 'Aktif Board',
+      workspace: ws ? `Workspace: ${ws.ad} (${wsBoards.length} board)` : 'Aktif Workspace',
+      org: org ? `Tümü: ${org.ad} (${orgBoards.length} board)` : 'Tüm Erişilebilir Board\'lar',
+    };
+  }
+
   // ---------- Users (signed-in mode) ----------
 
   function setDirectory(users) {
     const list = (Array.isArray(users) ? users : [])
       .filter((u) => u && typeof u === 'object')
-      .map((u) => ({ ad: str(u.ad), soyad: str(u.soyad), kullaniciAdi: str(u.kullaniciAdi), email: str(u.email).toLowerCase(), sira: Number(u.sira) || 0, yonetici: u.yonetici === true, atanabilir: u.atanabilir !== false }))
+      .map((u) => ({
+        ad: str(u.ad),
+        soyad: str(u.soyad),
+        kullaniciAdi: str(u.kullaniciAdi),
+        email: str(u.email).toLowerCase(),
+        sira: Number(u.sira) || 0,
+        yonetici: u.yonetici === true || u.sistemYoneticisi === true || u.orgRole === 'admin',
+        sistemYoneticisi: u.sistemYoneticisi === true,
+        orgRole: u.orgRole || null,
+        atanabilir: u.atanabilir !== false,
+      }))
       .filter((u) => u.kullaniciAdi && u.email)
       .sort((a, b) => a.sira - b.sira || collator.compare(a.kullaniciAdi, b.kullaniciAdi));
     directory = list.length ? list : null;
@@ -524,19 +588,22 @@
     return aliases.filter(Boolean);
   }
 
-  // The Sahip list mirrors assignable users in the directory; owner names that unambiguously
-  // belong to a user are rewritten to their user name. Returns true when anything changed.
+  // The Sahip list mirrors assignable users for the active board; owner names that unambiguously
+  // belong to a user are rewritten to their user name (only on boards the caller can edit).
   function applyDirectory() {
     if (!directory) return false;
     let changed = false;
-    const names = directory.filter((u) => u.atanabilir).map((u) => u.kullaniciAdi);
+    const names = hierarchy && hierarchy.activeBoard()
+      ? hierarchy.resolvedLists().sahip
+      : directory.filter((u) => u.atanabilir).map((u) => u.kullaniciAdi);
     if (data.lists.sahip.join('\n') !== names.join('\n')) {
       data.lists.sahip = names;
-      changed = true;
+      if (!structureUrl) changed = true;
     }
     const allNames = directory.map((u) => u.kullaniciAdi);
     for (const t of data.tasks) {
       if (!t.sahip || allNames.includes(t.sahip)) continue;
+      if (!myPerms(t.boardId).editTask) continue;
       const matches = directory.filter((u) => ownerAliases(u).some((a) => sameText(a, t.sahip)));
       if (matches.length === 1 && applyChange(t, 'sahip', matches[0].kullaniciAdi)) changed = true;
     }
@@ -809,7 +876,7 @@
   }
 
   // Board columns are the statuses, so the Durum filter is hidden and ignored there; so are the kritik/yaklaşan chips.
-  const activeFilterKeys = () => (ui.view === 'board' ? FILTER_KEYS.filter((k) => k !== 'durum') : FILTER_KEYS);
+  const activeFilterKeys = () => FILTER_KEYS.filter((k) => !(ui.view === 'board' && k === 'durum') && !(k === 'alan' && !fieldEnabled('alan')));
   const statusFilter = () => (ui.view === 'board' ? [] : ui.filters.durum);
   const doneFiltered = () => statusFilter().includes(DONE);
   const dueFilter = () => (ui.view === 'board' ? null : ui.due);
@@ -862,8 +929,9 @@
   }
 
   function visibleTasks() {
-    const pinned = data.tasks.filter((t) => ui.pinned.has(t.id));
-    const rest = data.tasks.filter((t) => !ui.pinned.has(t.id) && matchesFilters(t)).sort(compareTasks);
+    const scope = boardTasks();
+    const pinned = scope.filter((t) => ui.pinned.has(t.id));
+    const rest = scope.filter((t) => !ui.pinned.has(t.id) && matchesFilters(t)).sort(compareTasks);
     return [...pinned.reverse(), ...rest];
   }
 
@@ -908,7 +976,12 @@
   const filterOptionLabel = (key, value) => (key === 'sahip' && value === UNASSIGNED ? EMPTY_LABELS.sahip : value);
 
   function renderFilterOptions() {
+    const alanOn = fieldEnabled('alan');
+    const alanCtrl = $('[data-filter="alan"]');
+    if (alanCtrl) alanCtrl.hidden = !alanOn;
+    if (!alanOn) ui.filters.alan = [];
     for (const key of FILTER_KEYS) {
+      if (key === 'alan' && !alanOn) continue;
       const base = key === 'sahip' ? [UNASSIGNED, ...data.lists[key]] : data.lists[key];
       const extra = key === 'sahip'
         ? ui.filters[key].filter((v) => !base.includes(v) && ((currentUser && v === currentUser.kullaniciAdi) || usageCount('sahip', v) > 0))
@@ -997,6 +1070,10 @@
 
   function buildRow(task) {
     const tr = el('tr', { dataset: { id: task.id } });
+    const perms = myPerms(task.boardId);
+    const canEdit = !!perms.editTask;
+    const canDelete = !!perms.deleteTask;
+    const alanOn = fieldEnabled('alan', task.boardId);
     const update = (field) => (value) => onFieldChange(task, field, value, tr);
 
     const gorevInput = el('input', {
@@ -1004,10 +1081,11 @@
       class: 'gorev-input',
       maxLength: 255,
       value: task.gorev,
+      readOnly: !canEdit,
       placeholder: 'Görev açıklaması…',
       title: task.gorev,
       'aria-label': 'Görev',
-      onchange: (e) => { e.target.title = e.target.value; update('gorev')(e.target.value.trim()); },
+      onchange: (e) => { if (!canEdit) return; e.target.title = e.target.value; update('gorev')(e.target.value.trim()); },
       onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
     });
 
@@ -1015,14 +1093,16 @@
       type: 'date',
       class: 'cell-tarih',
       value: task.tamamlanmaTarihi,
+      disabled: !canEdit,
       'aria-label': 'Tamamlanma Tarihi',
-      onclick: (e) => { try { e.target.showPicker(); } catch { /* not supported or not allowed */ } },
-      onchange: (e) => update('tamamlanmaTarihi')(isIsoDate(e.target.value) ? e.target.value : ''),
+      onclick: (e) => { if (!canEdit) return; try { e.target.showPicker(); } catch { /* not supported or not allowed */ } },
+      onchange: (e) => { if (!canEdit) return; update('tamamlanmaTarihi')(isIsoDate(e.target.value) ? e.target.value : ''); },
     });
 
     const deleteBtn = el('button', {
       type: 'button',
       class: 'btn btn-ghost btn-icon btn-delete',
+      hidden: !canDelete,
       'aria-label': 'Görevi sil',
       onclick: () => deleteTask(task),
     }, icon('trash'));
@@ -1035,13 +1115,24 @@
       onclick: () => openTaskDialog(task),
     }, icon('open'));
 
+    const alanSel = buildSelect('alan', task, update('alan'));
+    const sahipSel = buildSelect('sahip', task, update('sahip'));
+    const durumSel = buildSelect('durum', task, update('durum'));
+    const prioCell = buildPriorityCell(task, update('oncelik'));
+    if (!canEdit) {
+      alanSel.disabled = true;
+      sahipSel.disabled = true;
+      durumSel.disabled = true;
+      prioCell.querySelector('select').disabled = true;
+    }
+
     tr.append(
       el('td', { class: 'cell-no' }, el('button', { type: 'button', class: 'task-no', title: 'Detayı aç', onclick: () => openTaskDialog(task) })),
-      el('td', { class: 'cell-alan-td' }, buildSelect('alan', task, update('alan'))),
+      el('td', { class: 'cell-alan-td', hidden: !alanOn }, alanSel),
       el('td', { class: 'cell-gorev-td' }, el('div', { class: 'gorev-cell' }, gorevInput, el('span', { class: 'row-indicators' }))),
-      el('td', {}, el('div', { class: 'owner-cell' }, buildAvatar(task.sahip, 'avatar-sm'), buildSelect('sahip', task, update('sahip')))),
-      el('td', {}, buildSelect('durum', task, update('durum'))),
-      el('td', {}, buildPriorityCell(task, update('oncelik'))),
+      el('td', {}, el('div', { class: 'owner-cell' }, buildAvatar(task.sahip, 'avatar-sm'), sahipSel)),
+      el('td', {}, durumSel),
+      el('td', {}, prioCell),
       el('td', {}, el('div', { class: 'date-cell' }, dateInput, el('span', { class: 'date-empty', 'aria-hidden': 'true', textContent: '—' }))),
       el('td', { class: 'kalan' }),
       el('td', { class: 'actions' }, detailBtn, deleteBtn),
@@ -1118,7 +1209,9 @@
     kalan.title = done && task.completedAt ? `Tamamlandı: ${formatDateTime(task.completedAt)}` : '';
 
     const btn = tr.querySelector('.btn-delete');
-    btn.disabled = done;
+    const canDelete = myPerms(task.boardId).deleteTask;
+    btn.hidden = !canDelete;
+    btn.disabled = !canDelete || done;
     btn.title = done ? 'Tamamlanan görevler silinemez' : 'Görevi sil';
   }
 
@@ -1135,15 +1228,24 @@
   }
 
   function renderEmptyState(empty) {
-    const noTasks = data.tasks.length === 0;
+    if (hierarchy && !hierarchy.hasAnyBoard()) {
+      empty.replaceChildren(
+        el('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('lock', 'icon-lg')),
+        el('p', { class: 'empty-title', textContent: 'Erişiminiz olan bir board yok' }),
+        el('p', { class: 'empty-text', textContent: 'Organizasyonun bir üyesisiniz ancak henüz hiçbir çalışma alanı veya board için görüntüleme yetkiniz tanımlanmamış. Yöneticinizle iletişime geçin.' }),
+      );
+      return;
+    }
+    const noTasks = boardTasks().length === 0;
+    const canCreate = myPerms().createTask;
     const searchingIndex = !noTasks && !!ui.search.trim() && isSearchIndexLoading();
     empty.replaceChildren(
       el('span', { class: 'empty-icon', 'aria-hidden': 'true' }, icon(noTasks ? 'inbox' : 'search', 'icon-lg')),
-      el('p', { class: 'empty-title', textContent: noTasks ? 'Henüz görev yok' : searchingIndex ? (commentsEnabled ? 'Ekler ve yorumlarda aranıyor…' : 'Eklerde aranıyor…') : 'Filtrelere uyan görev bulunamadı' }),
-      el('p', { class: 'empty-text', textContent: noTasks ? '"Yeni Görev" ile ilk görevi ekleyebilirsiniz.' : searchingIndex ? 'Lütfen bekleyin, eşleşen görevler yükleniyor.' : 'Aramayı veya filtreleri değiştirmeyi deneyin.' }),
-      noTasks
+      el('p', { class: 'empty-title', textContent: noTasks ? 'Bu board\'da henüz görev yok' : searchingIndex ? (commentsEnabled ? 'Ekler ve yorumlarda aranıyor…' : 'Eklerde aranıyor…') : 'Filtrelere uyan görev bulunamadı' }),
+      el('p', { class: 'empty-text', textContent: noTasks ? (canCreate ? '"Yeni Görev" ile ilk görevi ekleyebilirsiniz.' : 'Bu board\'da görev oluşturma yetkiniz bulunmuyor.') : searchingIndex ? 'Lütfen bekleyin, eşleşen görevler yükleniyor.' : 'Aramayı veya filtreleri değiştirmeyi deneyin.' }),
+      noTasks && canCreate
         ? el('button', { type: 'button', class: 'btn btn-primary', onclick: () => addTask() }, icon('plus'), 'Yeni Görev')
-        : (!searchingIndex && hasActiveFilters() ? el('button', { type: 'button', class: 'btn', onclick: () => $('#btn-clear-filters').click() }, icon('x', 'icon-sm'), 'Filtreleri temizle') : null),
+        : (!noTasks && !searchingIndex && hasActiveFilters() ? el('button', { type: 'button', class: 'btn', onclick: () => $('#btn-clear-filters').click() }, icon('x', 'icon-sm'), 'Filtreleri temizle') : null),
     );
   }
 
@@ -1152,6 +1254,8 @@
     ui.loadingShown = loading;
     $('#loading-state').hidden = !loading;
     $('#list-view').setAttribute('aria-busy', String(loading));
+    const alanTh = $('#task-table th.col-alan');
+    if (alanTh) alanTh.hidden = !fieldEnabled('alan');
     if (loading) renderLoadingState();
     const rows = loading ? [] : visibleTasks();
     ui.shownCount = rows.length;
@@ -1169,6 +1273,13 @@
 
   function cardField(field, cls, label, onActivate, ...children) {
     const picker = PICKER_FIELDS.includes(field);
+    const editable = typeof onActivate === 'function';
+    if (!editable) {
+      return el('span', {
+        class: `card-field is-readonly ${cls}`.trim(),
+        dataset: { field },
+      }, ...children);
+    }
     return el('button', {
       type: 'button',
       class: `card-field ${cls}`.trim(),
@@ -1184,29 +1295,37 @@
   function buildCard(task) {
     const { level, label } = dueInfo(task);
     const done = task.durum === DONE;
+    const canEdit = myPerms(task.boardId).editTask;
+    const alanOn = fieldEnabled('alan', task.boardId);
+    const ortamOn = fieldEnabled('ortam', task.boardId);
     const classes = ['card'];
     if (level) classes.push(`due-${level}`);
     if (done) classes.push('is-done');
     if (ui.pinned.has(task.id)) classes.push('is-new');
-    const pick = (field) => (trigger) => openCardPicker(task.id, field, trigger);
+    const pick = (field) => (canEdit ? (trigger) => openCardPicker(task.id, field, trigger) : null);
 
     const sahip = cardField('sahip', `card-sahip${task.sahip ? '' : ' is-empty'}`, task.sahip || 'Atanmamış', pick('sahip'),
       buildAvatar(task.sahip, 'avatar-sm'), el('span', { class: 'card-field-text', textContent: task.sahip || 'Atanmamış' }));
     const prioStyle = PRIORITY_STYLE[task.oncelik];
     const oncelik = prioStyle
       ? cardField('oncelik', `prio-chip ${prioStyle.cls}`, task.oncelik, pick('oncelik'), priorityIcon(task.oncelik), task.oncelik)
-      : cardField('oncelik', 'card-placeholder', NO_PRIORITY_LABEL, pick('oncelik'), icon('plus', 'icon-sm'), 'Öncelik');
-    const alan = task.alan
-      ? cardField('alan', `tag card-alan tone-${toneFor('alan', task.alan)}`, task.alan, pick('alan'), task.alan)
-      : cardField('alan', 'card-placeholder', 'Seçilmemiş', pick('alan'), icon('plus', 'icon-sm'), 'Alan');
-    const ortam = cardField('ortam', `env-chip tone-${toneFor('ortam', task.ortam)}${task.ortam === DEFAULT_ORTAM ? ' is-default' : ''}`,
-      task.ortam, pick('ortam'), icon('server', 'icon-sm'), el('span', { class: 'card-field-text', textContent: task.ortam }));
+      : (canEdit ? cardField('oncelik', 'card-placeholder', NO_PRIORITY_LABEL, pick('oncelik'), icon('plus', 'icon-sm'), 'Öncelik') : null);
+    const alan = alanOn
+      ? (task.alan
+        ? cardField('alan', `tag card-alan tone-${toneFor('alan', task.alan)}`, task.alan, pick('alan'), task.alan)
+        : (canEdit ? cardField('alan', 'card-placeholder', 'Seçilmemiş', pick('alan'), icon('plus', 'icon-sm'), 'Alan') : null))
+      : null;
+    const ortam = ortamOn
+      ? cardField('ortam', `env-chip tone-${toneFor('ortam', task.ortam)}${task.ortam === DEFAULT_ORTAM ? ' is-default' : ''}`,
+        task.ortam, pick('ortam'), icon('server', 'icon-sm'), el('span', { class: 'card-field-text', textContent: task.ortam }))
+      : null;
 
     const dateInput = el('input', {
       type: 'date',
       class: 'card-date-input',
       tabIndex: -1,
       'aria-hidden': 'true',
+      disabled: !canEdit,
       value: task.tamamlanmaTarihi,
       onclick: (e) => e.stopPropagation(),
       onkeydown: (e) => {
@@ -1221,29 +1340,31 @@
     const days = task.tamamlanmaTarihi && !done ? daysUntil(task.tamamlanmaTarihi) : null;
     const dateTone = days === null ? '' : days < 0 ? ' is-overdue' : days < YELLOW_DAYS ? ' is-due-soon' : '';
     const dateBtn = task.tamamlanmaTarihi
-      ? cardField('tamamlanmaTarihi', `card-date${dateTone}`, formatDate(task.tamamlanmaTarihi), () => openDateInput(dateInput),
+      ? cardField('tamamlanmaTarihi', `card-date${dateTone}`, formatDate(task.tamamlanmaTarihi), canEdit ? () => openDateInput(dateInput) : null,
         icon('calendar', 'icon-sm'), formatDate(task.tamamlanmaTarihi))
-      : cardField('tamamlanmaTarihi', 'card-date card-placeholder', 'Belirtilmemiş', () => openDateInput(dateInput),
-        icon('plus', 'icon-sm'), 'Tarih');
+      : (canEdit ? cardField('tamamlanmaTarihi', 'card-date card-placeholder', 'Belirtilmemiş', () => openDateInput(dateInput),
+        icon('plus', 'icon-sm'), 'Tarih') : null);
 
     const indicators = buildIndicators(task);
     const meta = el('div', { class: 'card-meta' },
       sahip,
       indicators.length ? el('span', { class: 'card-indicators' }, ...indicators) : null,
       el('span', { class: 'card-due' },
-        el('span', { class: 'card-date-wrap' }, dateBtn, dateInput)),
+        dateBtn ? el('span', { class: 'card-date-wrap' }, dateBtn, canEdit ? dateInput : null) : null),
     );
 
     const title = cardField('gorev', `card-title${task.gorev ? '' : ' is-empty'}`, task.gorev || 'İsimsiz görev',
-      (trigger) => editCardTitle(task.id, trigger), task.gorev || '(İsimsiz görev)');
-    title.title = 'İsmi düzenle';
+      canEdit ? (trigger) => editCardTitle(task.id, trigger) : null, task.gorev || '(İsimsiz görev)');
+    if (canEdit) title.title = 'İsmi düzenle';
 
     const card = el('article', {
       class: classes.join(' '),
-      draggable: true,
+      draggable: canEdit,
       tabIndex: 0,
-      title: 'Detayı açmak için tıklayın, durumunu değiştirmek için sürükleyin. Sahip, öncelik, ortam, tarih, alan ve isim üzerlerine tıklanarak değiştirilebilir.',
-      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${task.ortam !== DEFAULT_ORTAM ? `, ortam ${task.ortam}` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}${upcomingReminders(task.id).length ? ', hatırlatıcınız var' : ''}`,
+      title: canEdit
+        ? 'Detayı açmak için tıklayın, durumunu değiştirmek için sürükleyin. Sahip, öncelik, ortam, tarih, alan ve isim üzerlerine tıklanarak değiştirilebilir.'
+        : 'Detayı açmak için tıklayın (salt okunur).',
+      'aria-label': `${task.no ? `Görev ${task.no}: ` : ''}${task.gorev || 'İsimsiz görev'}${task.oncelik ? `, ${task.oncelik} öncelik` : ''}${ortamOn && task.ortam !== DEFAULT_ORTAM ? `, ortam ${task.ortam}` : ''}${task.sahip ? `, ${task.sahip}` : ''}${label && !done ? `, ${label}` : ''}${upcomingReminders(task.id).length ? ', hatırlatıcınız var' : ''}`,
       dataset: { id: task.id },
       onclick: () => openTaskDialog(task),
       onkeydown: (e) => {
@@ -1251,6 +1372,7 @@
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTaskDialog(task); }
       },
       ondragstart: (e) => {
+        if (!canEdit) { e.preventDefault(); return; }
         e.dataTransfer.setData('text/plain', task.id);
         e.dataTransfer.effectAllowed = 'move';
         card.classList.add('dragging');
@@ -1278,7 +1400,7 @@
   // Saves a quick edit and redraws only that card, so the board keeps its order until the next render.
   function onCardFieldChange(id, field, value) {
     const task = data.tasks.find((t) => t.id === id);
-    if (!task) return;
+    if (!task || !myPerms(task.boardId).editTask) return;
     const previousSahip = task.sahip;
     if (applyChange(task, field, value)) {
       if (field === 'sahip') markAssignment(task, previousSahip);
@@ -1471,7 +1593,7 @@
         () => { ui.showCompleted = false; resetPinned(); render(); });
     }
     if (doneHidden) {
-      const hiddenTasks = data.tasks.filter((t) => t.durum === DONE && !ui.pinned.has(t.id) && matchesFilters(t, { includeDone: true }));
+      const hiddenTasks = boardTasks().filter((t) => t.durum === DONE && !ui.pinned.has(t.id) && matchesFilters(t, { includeDone: true }));
       count += hiddenTasks.length;
       if (hiddenTasks.length > 0) {
         toggle = doneToggleButton('Göster', `${hiddenTasks.length} tamamlanan görevi göster`,
@@ -1484,19 +1606,21 @@
       buildColumnHeader(status, count, toggle),
       cards);
 
-    column.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      column.classList.add('drag-over');
-    });
-    column.addEventListener('dragleave', (e) => {
-      if (!column.contains(e.relatedTarget)) column.classList.remove('drag-over');
-    });
-    column.addEventListener('drop', (e) => {
-      e.preventDefault();
-      column.classList.remove('drag-over');
-      moveTaskToStatus(e.dataTransfer.getData('text/plain'), status);
-    });
+    if (myPerms().editTask) {
+      column.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        column.classList.add('drag-over');
+      });
+      column.addEventListener('dragleave', (e) => {
+        if (!column.contains(e.relatedTarget)) column.classList.remove('drag-over');
+      });
+      column.addEventListener('drop', (e) => {
+        e.preventDefault();
+        column.classList.remove('drag-over');
+        moveTaskToStatus(e.dataTransfer.getData('text/plain'), status);
+      });
+    }
     return column;
   }
 
@@ -1523,6 +1647,13 @@
       board.replaceChildren(...data.lists.durum.map(buildLoadingColumn));
       return;
     }
+    if (hierarchy && !hierarchy.hasAnyBoard()) {
+      ui.shownCount = 0;
+      const box = el('div', { class: 'empty-state' });
+      renderEmptyState(box);
+      board.replaceChildren(box);
+      return;
+    }
     const tasks = visibleTasks();
     ui.shownCount = tasks.length;
     board.replaceChildren(...data.lists.durum.map((s) => buildColumn(s, boardColumnTasks(tasks, s))));
@@ -1546,7 +1677,7 @@
 
   function moveTaskToStatus(id, status) {
     const task = data.tasks.find((t) => t.id === id);
-    if (!task || !applyChange(task, 'durum', status)) return;
+    if (!task || !myPerms(task.boardId).editTask || !applyChange(task, 'durum', status)) return;
     save();
     if (status === DONE && isHiddenWhenDone()) {
       ui.pinned.delete(task.id);
@@ -1573,8 +1704,10 @@
     const token = ++taskTimeToken;
     if (!timesheet || !task) { taskTimeShown = null; return; }
     const btn = $('#btn-task-time');
-    btn.disabled = !timesheet.isSelectable(task);
-    btn.title = btn.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : 'Bu göreve zaman girişi yap';
+    const canTs = myPerms(task.boardId).timesheet;
+    btn.hidden = !canTs;
+    btn.disabled = !canTs || !timesheet.isSelectable(task);
+    btn.title = !canTs ? 'Bu board\'da zaman girişi yetkiniz yok' : (btn.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : 'Bu göreve zaman girişi yap');
     const summary = $('#task-time-summary');
     const list = $('#task-time-list');
     // A reload of the same task (after an entry changed) keeps the current list until the new one arrives.
@@ -1657,20 +1790,36 @@
   function openTaskDialog(task, preset) {
     editingTask = task || null;
     const draft = task || Object.assign(newTaskDraft(), preset);
+    const bid = (task && task.boardId) || draft.boardId || activeBoardId();
+    const perms = myPerms(bid);
+    const canEdit = task ? !!perms.editTask : !!perms.createTask;
+    const alanOn = fieldEnabled('alan', bid);
+    const ortamOn = fieldEnabled('ortam', bid);
     const form = $('#task-form');
     $('#task-dialog').classList.toggle('is-simple', !richTasks);
-    $('#task-dialog-title').textContent = task ? 'Görevi Düzenle' : 'Yeni Görev';
+    $('#task-dialog').classList.toggle('is-readonly', !canEdit);
+    $('#task-dialog-title').textContent = task ? (canEdit ? 'Görevi Düzenle' : 'Görev Detayı') : 'Yeni Görev';
     const badge = $('#task-no-badge');
     badge.hidden = !task || !richTasks;
     badge.textContent = task ? (taskNoLabel(task) || '#…') : '';
     badge.title = task && !task.no ? 'Numara kaydedildikten sonra atanır' : '';
     form.elements.gorev.value = draft.gorev;
-    for (const key of LIST_KEYS) fillOptions(form.elements[key], key, draft[key], key === 'alan' && !task ? 'Alan seçin…' : EMPTY_LABELS[key]);
-    // A new task can't be created without an Alan (existing tasks without one can still be edited).
-    $('#alan-required').hidden = !!task;
+    form.elements.gorev.readOnly = !canEdit;
+    for (const key of LIST_KEYS) {
+      fillOptions(form.elements[key], key, draft[key], key === 'alan' && !task ? 'Alan seçin…' : EMPTY_LABELS[key]);
+      form.elements[key].disabled = !canEdit;
+    }
+    $('#task-alan-field').hidden = !alanOn;
+    const ortamField = form.elements.ortam.closest('.field');
+    if (ortamField) ortamField.hidden = !ortamOn;
+    // A new task can't be created without an Alan when Alan is enabled for this board.
+    $('#alan-required').hidden = !!task || !alanOn;
     showAlanError(false);
     fillPriorityOptions(form.elements.oncelik, draft.oncelik);
+    form.elements.oncelik.disabled = !canEdit;
     form.elements.tamamlanmaTarihi.value = draft.tamamlanmaTarihi;
+    form.elements.tamamlanmaTarihi.disabled = !canEdit;
+    form.querySelector('button[type=submit]').hidden = !canEdit;
     // createdAt is set automatically on creation; new tasks don't have one yet.
     $('#task-created-field').hidden = !task;
     $('#task-created').value = task ? (formatDateTime(task.createdAt) || '—') : '';
@@ -1678,8 +1827,8 @@
     $('#task-created-by-field').hidden = !task || !(auth || task.createdBy);
     $('#task-created-by').value = task ? (creator ? fullName(creator) : task.createdBy || '—') : '';
     const del = $('#task-delete');
-    del.hidden = !task;
-    del.disabled = !!task && task.durum === DONE;
+    del.hidden = !task || !perms.deleteTask;
+    del.disabled = !!task && (!perms.deleteTask || task.durum === DONE);
     del.title = del.disabled ? 'Tamamlanan görevler silinemez' : 'Görevi sil';
     showGorevError(false);
     updateTaskFormState();
@@ -1688,14 +1837,14 @@
     resetLogs();
     // Opened from a comment mail: start on the comments.
     selectTaskTab(comm.focusId ? 'comments' : 'general');
-    loadDescription(task);
-    loadAttachments(task);
+    loadDescription(task, canEdit);
+    loadAttachments(task, canEdit);
     loadComments(task);
     loadTaskTime(task);
     renderTaskReminders();
     $('#task-dialog').showModal();
     // Only a new task starts in the title; an existing one opens without the title focused (showModal would pick it as the first input).
-    if (task) $('#task-dialog').focus(); else form.elements.gorev.focus();
+    if (task || !canEdit) $('#task-dialog').focus(); else form.elements.gorev.focus();
     if (task) refreshMyReminders();
   }
 
@@ -1744,6 +1893,9 @@
   async function saveTaskDialog(e) {
     e.preventDefault();
     if (savingTask) return;
+    const bid = (editingTask && editingTask.boardId) || activeBoardId();
+    const perms = myPerms(bid);
+    if (editingTask ? !perms.editTask : !perms.createTask) return;
     const form = $('#task-form');
     const gorev = form.elements.gorev.value.trim();
     if (!gorev) {
@@ -1752,7 +1904,8 @@
       form.elements.gorev.focus();
       return;
     }
-    if (!editingTask && !form.elements.alan.value) {
+    const alanOn = fieldEnabled('alan', bid);
+    if (!editingTask && alanOn && !form.elements.alan.value) {
       showAlanError(true);
       form.elements.alan.focus();
       return;
@@ -1760,11 +1913,11 @@
     const tarih = form.elements.tamamlanmaTarihi.value;
     const values = {
       gorev,
-      alan: form.elements.alan.value,
+      alan: alanOn ? form.elements.alan.value : (editingTask ? editingTask.alan : ''),
       sahip: form.elements.sahip.value,
       durum: form.elements.durum.value,
       oncelik: normalizePriority(form.elements.oncelik.value),
-      ortam: normalizeOrtam(form.elements.ortam.value),
+      ortam: fieldEnabled('ortam', bid) ? normalizeOrtam(form.elements.ortam.value) : (editingTask ? editingTask.ortam : DEFAULT_ORTAM),
       tamamlanmaTarihi: isIsoDate(tarih) ? tarih : '',
     };
     let task = editingTask;
@@ -1847,7 +2000,7 @@
     return d && d.updatedBy ? `Son düzenleyen: ${displayName(d.updatedBy)} · ${formatDateTime(d.updatedAt)}` : '';
   }
 
-  async function loadDescription(task) {
+  async function loadDescription(task, canEdit = true) {
     const token = ++desc.token;
     const editor = $('#desc-editor');
     Object.assign(desc, { original: '', updatedAt: null, loaded: false });
@@ -1859,7 +2012,7 @@
       const html = !cloud && task ? sanitizeHtml(task.aciklama) : '';
       editor.innerHTML = html;
       Object.assign(desc, { original: html, loaded: true });
-      setEditorEnabled(true);
+      setEditorEnabled(canEdit);
       return;
     }
     setEditorEnabled(false);
@@ -1870,7 +2023,7 @@
       const html = sanitizeHtml(d && d.aciklama);
       editor.innerHTML = html;
       Object.assign(desc, { original: html, updatedAt: (d && d.updatedAt) || null, loaded: true });
-      setEditorEnabled(true);
+      setEditorEnabled(canEdit);
       setDescStatus(lastEditedText(d));
     } catch (err) {
       if (token !== desc.token) return;
@@ -2237,7 +2390,7 @@
     $('#attach-drop').hidden = !enabled;
   }
 
-  async function loadAttachments(task) {
+  async function loadAttachments(task, canEdit = true) {
     const token = ++attach.token;
     attach.taskId = task ? task.id : null;
     attach.items = [];
@@ -2256,7 +2409,7 @@
       renderAttachments();
       return;
     }
-    setAttachControls(true);
+    setAttachControls(canEdit);
     renderAttachments();
     if (task.ekSayisi) setAttachNote('Ekler yükleniyor…');
     try {
@@ -2269,7 +2422,7 @@
       setSearchBucketTask(searchIndex.attachments, task.id, attach.items.map((x) => [x.id, x.ad]));
       setAttachNote('');
       renderAttachments();
-      setAttachmentCount(task, attach.items.length, task.ekSayisi !== attach.items.length);
+      if (canEdit) setAttachmentCount(task, attach.items.length, task.ekSayisi !== attach.items.length);
     } catch (err) {
       if (token !== attach.token) return;
       setAttachNote(`Ekler yüklenemedi: ${err.message}`);
@@ -2326,7 +2479,8 @@
   }
 
   function buildAttachmentItem(item) {
-    const own = item.yukleyen && item.yukleyen === myUsername();
+    const t = attachTask();
+    const canDel = item.yukleyen && item.yukleyen === myUsername() && (!t || myPerms(t.boardId).editTask);
     const dl = attach.downloads.get(item.id);
     const isImage = item.tur.startsWith('image/');
     const meta = dl
@@ -2339,7 +2493,7 @@
         el('span', { class: 'attach-meta', textContent: meta })),
       el('span', { class: 'attach-actions' },
         iconButton('download', 'İndir', { 'aria-label': `${item.ad} indir`, disabled: !!(dl && !dl.error), onclick: () => downloadAttachment(item) }),
-        own ? iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': `${item.ad} sil`, onclick: () => deleteAttachment(item) }) : null));
+        canDel ? iconButton('trash', 'Sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', 'aria-label': `${item.ad} sil`, onclick: () => deleteAttachment(item) }) : null));
   }
 
   function buildUploadItem(up) {
@@ -2548,13 +2702,14 @@
     if (!commentsEnabled) return;
     $('#comment-input').value = '';
     setCommentBusy(false);
-    $('#comment-compose').hidden = !task;
+    const canComment = !!task && myPerms(task.boardId).comment;
+    $('#comment-compose').hidden = !canComment;
     if (!task) {
       setCommentNote('Yorum yapmak için önce görevi kaydedin.');
       renderComments();
       return;
     }
-    setCommentNote(task.yorumSayisi ? 'Yorumlar yükleniyor…' : '');
+    setCommentNote(task.yorumSayisi ? 'Yorumlar yükleniyor…' : (!canComment ? 'Bu board\'da yorum yapma yetkiniz bulunmuyor.' : ''));
     renderComments();
     try {
       const list = await cloud.store.get(commentPath(task.id));
@@ -2562,9 +2717,9 @@
       comm.items = Object.entries(list || {}).filter(([, v]) => v && typeof v === 'object').map(([id, v]) => commentFromServer(id, v));
       comm.loaded = true;
       setSearchBucketTask(searchIndex.comments, task.id, comm.items.map((c) => [c.id, c.metin]));
-      setCommentNote('');
+      setCommentNote(!canComment ? 'Bu board\'da yorum yapma yetkiniz bulunmuyor.' : '');
       renderComments();
-      setTaskCount(task, 'yorumSayisi', comm.items.length, task.yorumSayisi !== comm.items.length);
+      if (canComment) setTaskCount(task, 'yorumSayisi', comm.items.length, task.yorumSayisi !== comm.items.length);
       focusDeepLinkedComment();
     } catch (err) {
       if (token !== comm.token) return;
@@ -2577,6 +2732,7 @@
     // Until the comments are loaded the tab shows the task's stored count.
     if (comm.loaded) setTabCount('#comment-count', items.length);
     const me = myUsername();
+    const canComment = !editingTask || myPerms(editingTask.boardId).comment;
     $('#comment-list').replaceChildren(...items.map((c) => {
       const editing = comm.editing === c.id;
       const head = el('div', { class: 'comment-head' },
@@ -2584,7 +2740,7 @@
         el('strong', { class: 'comment-author', textContent: displayName(c.yazan) || '—' }),
         el('span', { class: 'comment-meta', textContent: formatDateTime(c.tarih) }),
         c.duzenlenme ? el('span', { class: 'comment-meta comment-edited', textContent: '· düzenlendi', title: `Düzenlenme: ${formatDateTime(c.duzenlenme)}` }) : null);
-      if (me && c.yazan === me && !editing) {
+      if (canComment && me && c.yazan === me && !editing) {
         head.append(el('span', { class: 'comment-actions' },
           iconButton('pencil', 'Yorumu düzenle', { onclick: () => startEditComment(c) }),
           iconButton('trash', 'Yorumu sil', { class: 'btn btn-ghost btn-icon btn-sm btn-danger', onclick: () => deleteComment(c) })));
@@ -2764,7 +2920,8 @@
     const m = caret === ta.selectionEnd ? /(^|[^\p{L}\p{N}_@.])@([\p{L}\p{N}_.-]{0,30})$/u.exec(ta.value.slice(0, caret)) : null;
     const q = m ? m[2].toLocaleLowerCase('tr') : '';
     const me = myUsername();
-    const matches = m && directory ? directory.filter((u) => u.kullaniciAdi !== me
+    const candidates = activeOrgMembers();
+    const matches = m && candidates.length ? candidates.filter((u) => u.kullaniciAdi !== me
       && (!q || [u.kullaniciAdi, u.ad, u.soyad, fullName(u)].some((s) => s && s.toLocaleLowerCase('tr').startsWith(q)))).slice(0, 6) : [];
     if (!matches.length || (matches.length === 1 && matches[0].kullaniciAdi.toLocaleLowerCase('tr') === q)) { closeMentions(); return; }
     if (!mention.list) {
@@ -2856,6 +3013,7 @@
     oncelik: { label: 'Öncelik', icon: 'prio-medium' },
     ortam: { label: 'Ortam', icon: 'server' },
     tamamlanmaTarihi: { label: 'Tamamlanma Tarihi', icon: 'calendar' },
+    boardId: { label: 'Board', icon: 'layers' },
   };
   const LOG_ACTIONS = {
     aciklama: { icon: 'text', ekle: 'açıklama ekledi', guncelle: 'açıklamayı güncelledi', sil: 'açıklamayı kaldırdı' },
@@ -2969,8 +3127,9 @@
   }
 
   function renderSummary() {
-    const open = data.tasks.filter((t) => t.durum !== DONE);
-    const done = data.tasks.length - open.length;
+    const scope = boardTasks();
+    const open = scope.filter((t) => t.durum !== DONE);
+    const done = scope.length - open.length;
     let red = 0;
     let yellow = 0;
     for (const t of open) {
@@ -3082,6 +3241,7 @@
   }
 
   function onFieldChange(task, field, value, tr) {
+    if (!myPerms(task.boardId).editTask) return;
     const previousSahip = task.sahip;
     if (!applyChange(task, field, value)) return;
     if (field === 'sahip') {
@@ -3106,7 +3266,8 @@
     const ts = nowIso();
     return {
       id: uid(),
-      alan: ui.filters.alan[0] || '',
+      boardId: activeBoardId(),
+      alan: fieldEnabled('alan') ? (ui.filters.alan[0] || '') : '',
       gorev: '',
       sahip: data.lists.sahip.includes(ui.filters.sahip[0]) ? ui.filters.sahip[0] : '',
       durum: statusFilter().find((s) => s !== DONE) || firstOpenStatus(),
@@ -3120,13 +3281,18 @@
     };
   }
 
-  // New tasks are created in the details dialog (Alan is required there). preset overrides draft
+  // New tasks are created in the details dialog (Alan is required there when enabled). preset overrides draft
   // defaults, e.g. { durum } when created from a board column.
   function addTask(preset) {
+    if (!hasActiveBoard() || !myPerms().createTask) return;
     openTaskDialog(null, preset);
   }
 
   async function deleteTask(task) {
+    if (!myPerms(task.boardId).deleteTask) {
+      alert('Bu board\'da görev silme yetkiniz yok.');
+      return false;
+    }
     if (task.durum === DONE) {
       alert('Tamamlanan görevler silinemez.');
       return false;
@@ -3167,8 +3333,9 @@
   let duplicating = false;
 
   async function duplicateTask(source) {
-    if (duplicating) return;
+    if (duplicating || !myPerms(source.boardId).createTask) return;
     const copy = Object.assign(newTaskDraft(), {
+      boardId: source.boardId || activeBoardId(),
       alan: source.alan,
       gorev: source.gorev,
       sahip: '',
@@ -3306,7 +3473,7 @@
   // They replace the Sahip row: the Sahip list is the user names and still backs task owners.
   const USERS_KEY = 'kullanicilar';
   const usersOn = () => !!usersUrl && !!directory;
-  const isManager = () => !!currentUser && currentUser.yonetici;
+  const isManager = () => (hierarchy ? (hierarchy.isSystemAdmin() || hierarchy.isOrgAdmin()) : (!!currentUser && currentUser.yonetici));
   const settingsKeys = () => (usersOn() ? LIST_KEYS.map((k) => (k === 'sahip' ? USERS_KEY : k)) : LIST_KEYS);
   const settingsLabel = (key) => (key === USERS_KEY ? 'Kullanıcılar' : LIST_LABELS[key]);
   const SETTINGS_PREVIEW = 5;
@@ -3316,7 +3483,7 @@
   const focusId = (...parts) => JSON.stringify(parts);
 
   function usageCount(key, value) {
-    return data.tasks.filter((t) => t[key] === value).length;
+    return boardTasks().filter((t) => t[key] === value).length;
   }
 
   function renameValue(key, oldValue, newValueRaw) {
@@ -3402,7 +3569,12 @@
     return el('button', { type: 'button', class: 'btn btn-ghost btn-icon btn-sm', title, 'aria-label': props['aria-label'] || title, ...props }, icon(name, 'icon-sm'));
   }
 
-  const settingsValues = (key) => ((key === 'sahip' || key === USERS_KEY) && directory ? directory.map((u) => u.kullaniciAdi) : data.lists[key]);
+  const activeOrgMembers = () => {
+    const org = hierarchy && hierarchy.activeOrg();
+    if (org && Array.isArray(org.members) && org.members.length) return org.members;
+    return directory || [];
+  };
+  const settingsValues = (key) => ((key === 'sahip' || key === USERS_KEY) && directory ? activeOrgMembers().map((u) => u.kullaniciAdi) : data.lists[key]);
 
   // How a value looks on tasks (used as a preview in the settings list).
   function valueChip(key, value) {
@@ -3454,6 +3626,7 @@
       const values = settingsValues(key);
       const open = settingsUi.key === key;
       const shown = values.slice(0, SETTINGS_PREVIEW);
+      const scopeBadge = hierarchy && (key === 'alan' || key === 'durum' || key === 'ortam') ? hierarchy.parametricSummaryBadge(key) : '';
       return el('li', {}, el('button', {
         type: 'button',
         class: `settings-row${open ? ' is-open' : ''}`,
@@ -3464,7 +3637,9 @@
       },
         el('span', { class: 'settings-icon', 'aria-hidden': 'true' }, icon(SETTINGS_INFO[key].icon)),
         el('span', { class: 'settings-row-main' },
-          el('span', { class: 'settings-row-title', textContent: settingsLabel(key) }),
+          el('span', { class: 'settings-row-title' },
+            settingsLabel(key),
+            scopeBadge ? el('span', { class: 'badge scope-pill', textContent: scopeBadge }) : null),
           el('span', { class: 'settings-row-desc', textContent: SETTINGS_INFO[key].text })),
         el('span', { class: 'settings-row-preview', 'aria-hidden': 'true' },
           ...shown.map((v) => valueChip(key, v)),
@@ -3472,9 +3647,13 @@
         el('span', { class: 'settings-row-count', textContent: `${values.length} ${key === USERS_KEY ? 'kullanıcı' : 'değer'}` }),
         icon('chevron-right', 'settings-row-chevron')));
     });
-    $('#settings-master').replaceChildren(
-      buildAppearanceCard(),
-      el('div', { class: 'settings-card' }, head, el('ul', { class: 'settings-rows', 'aria-label': 'Ayarlar' }, ...rows)));
+    const cards = [buildAppearanceCard()];
+    if (hierarchy && !loading) cards.push(hierarchy.buildStructureMasterRows(settingsUi.key, openSettingsDetail));
+    cards.push(el('div', { class: 'settings-card' },
+      el('div', { class: 'settings-section-head', textContent: 'Parametrik Alanlar ve Kullanıcılar' }),
+      head,
+      el('ul', { class: 'settings-rows', 'aria-label': 'Ayarlar' }, ...rows)));
+    $('#settings-master').replaceChildren(...cards);
   }
 
   // Personal color theme (theme.js); stored in this browser, not in the shared data.
@@ -3523,11 +3702,25 @@
 
   function renderSettingsDetail(key) {
     const panel = $('#settings-detail');
-    if (!settingsKeys().includes(key)) key = settingsUi.key = null;
+    const extraKeys = hierarchy ? ['hierarchy', ...(hierarchy.canManageAnyPermissions() ? ['permissions'] : [])] : [];
+    const allowedKeys = [...settingsKeys(), ...extraKeys];
+    if (!allowedKeys.includes(key)) key = settingsUi.key = null;
     $('#settings-view').classList.toggle('has-detail', !!key);
     panel.hidden = !key;
     if (!key) {
       panel.replaceChildren();
+      return;
+    }
+    if (hierarchy && key === 'hierarchy') {
+      hierarchy.renderHierarchyDetail(panel, () => openSettingsDetail(null));
+      return;
+    }
+    if (hierarchy && key === 'permissions') {
+      hierarchy.renderPermissionsDetail(panel, () => openSettingsDetail(null));
+      return;
+    }
+    if (hierarchy && (key === 'alan' || key === 'durum' || key === 'ortam')) {
+      hierarchy.renderParametricDetail(panel, key, () => openSettingsDetail(null));
       return;
     }
     const users = key === USERS_KEY;
@@ -3692,9 +3885,12 @@
   function buildUserList(manage = false) {
     const key = manage ? USERS_KEY : 'sahip';
     const flash = settingsUi.flash && settingsUi.flash.key === USERS_KEY ? settingsUi.flash : null;
-    return el('ul', { class: 'settings-values', 'aria-label': 'Kullanıcılar' }, ...directory.map((u) => {
+    const list = activeOrgMembers();
+    return el('ul', { class: 'settings-values', 'aria-label': 'Kullanıcılar' }, ...list.map((u) => {
       const item = { value: u.kullaniciAdi };
       const me = !!currentUser && u.email === currentUser.email;
+      const isOrgAdm = u.orgRole === 'admin' || (!u.orgRole && u.yonetici);
+      const isSysAdm = u.sistemYoneticisi === true;
       const usage = usageControl('sahip', item, usageCount('sahip', u.kullaniciAdi));
       if (usage.matches('button')) usage.dataset.focus = focusId(key, u.email, 'usage');
       const li = el('li', { class: 'settings-value settings-user' },
@@ -3702,7 +3898,8 @@
         el('span', { class: 'settings-user-name settings-value-field' },
           el('span', { class: 'settings-user-head' },
             el('strong', { textContent: u.kullaniciAdi }),
-            u.yonetici ? el('span', { class: 'badge badge-admin', title: 'Kullanıcı ekleyebilir, düzenleyebilir ve silebilir' }, icon('shield', 'icon-sm'), 'Yönetici') : null,
+            isSysAdm ? el('span', { class: 'badge badge-admin', title: 'Tüm organizasyonları yönetebilir' }, icon('shield', 'icon-sm'), 'Sistem Yöneticisi')
+              : (isOrgAdm ? el('span', { class: 'badge badge-admin', title: 'Bu organizasyondaki tüm çalışma alanlarını, board\'ları ve kullanıcıları yönetebilir' }, icon('shield', 'icon-sm'), 'Org Yöneticisi') : null),
             me ? el('span', { class: 'badge badge-me', textContent: 'Siz' }) : null,
             !u.atanabilir ? el('span', { class: 'badge badge-muted', title: 'Görevlerde sahip olarak seçilemez', textContent: 'Atama dışı' }) : null),
           el('span', { class: 'settings-user-meta', textContent: `${fullName(u)} · ${u.email}` })),
@@ -3793,9 +3990,16 @@
       ? 'Kullanıcı adı görevlerde ve kayıtlarda kullanıldığı için değiştirilemez.'
       : 'Görevlerde sahip olarak ve @etiketlerde görünür. Harf, rakam, nokta, tire ve alt çizgi; sonradan değiştirilemez.';
     $('#um-assignable').checked = !editing || u.atanabilir;
-    $('#um-admin').checked = editing && u.yonetici;
+    $('#um-admin').checked = editing && (u.orgRole === 'admin' || (!u.orgRole && u.yonetici));
     $('#um-admin').disabled = me;
     $('#um-admin').closest('label').title = me ? 'Kendi yöneticiliğinizi kaldıramazsınız' : '';
+    const sysField = $('#um-sysadmin-field');
+    const showSys = !!(hierarchy && hierarchy.isSystemAdmin());
+    if (sysField) {
+      sysField.hidden = !showSys;
+      $('#um-sysadmin').checked = editing && u.sistemYoneticisi === true;
+      $('#um-sysadmin').disabled = me;
+    }
     $('#um-pw-keep-choice').hidden = !editing;
     $('#um-pw-invite-label').textContent = editing ? 'Şifre belirleme maili gönder' : 'Davet maili gönder';
     $('#um-pw-invite-hint').textContent = `Kullanıcıya şifresini belirleyeceği bir bağlantı gönderilir (${USER_INVITE_DAYS} gün geçerli).`;
@@ -3825,19 +4029,25 @@
     if (!editing && directory && directory.some((u) => sameText(u.kullaniciAdi, kullaniciAdi))) return fail(`"${kullaniciAdi}" kullanıcı adı kullanımda.`, $('#um-name'));
     if (!editing && !method) return fail('Şifrenin nasıl belirleneceğini seçin.');
     if (method === 'belirle' && password.length < 6) return fail('Şifre en az 6 karakter olmalı.', $('#um-password'));
+    const orgId = hierarchy ? hierarchy.activeOrgId() : null;
+    const showSys = !!(hierarchy && hierarchy.isSystemAdmin());
     const body = {
       ad,
       soyad,
       atanabilir: $('#um-assignable').checked,
+      ...(orgId ? { orgId } : {}),
       ...(editing ? {} : { email, kullaniciAdi }),
-      ...($('#um-admin').disabled ? {} : { yonetici: $('#um-admin').checked }),
+      ...($('#um-admin').disabled ? {} : { orgRole: $('#um-admin').checked ? 'admin' : 'member', yonetici: $('#um-admin').checked }),
+      ...(showSys && !$('#um-sysadmin').disabled ? { sistemYoneticisi: $('#um-sysadmin').checked } : {}),
       ...(method ? { sifreYontemi: method } : {}),
       ...(method === 'belirle' ? { sifre: password } : {}),
     };
     setUserBusy(true);
     let res;
     try {
-      res = await userRequest(editing ? 'PATCH' : 'POST', editing ? `/${encodeURIComponent(userDlg.email)}` : '', body);
+      const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : '';
+      res = await userRequest(editing ? 'PATCH' : 'POST', editing ? `/${encodeURIComponent(userDlg.email)}${qs}` : qs, body);
+      if (hierarchy && structureUrl) await hierarchy.fetchStructure();
     } catch (err) {
       setUserBusy(false);
       setUserError(err.message);
@@ -3848,6 +4058,7 @@
     const user = res.user || { ad, soyad, kullaniciAdi, email: userDlg.email || email };
     const name = fullName(user);
     settingsUi.focus = focusId(USERS_KEY, user.email, 'edit');
+    syncActiveBoardLists();
     usersChanged(res.users, user.email, editing ? 'Kaydedildi' : 'Eklendi');
     if (res.mailError) {
       alert(`${name} ${editing ? 'güncellendi' : 'eklendi'}, ancak şifre maili gönderilemedi: ${res.mailError}\n\nKullanıcıyı düzenleyerek maili yeniden gönderebilir ya da şifreyi kendiniz belirleyebilirsiniz.`);
@@ -3868,7 +4079,10 @@
     userDlg.deleting = true;
     let res;
     try {
-      res = await userRequest('DELETE', `/${encodeURIComponent(u.email)}`);
+      const orgId = hierarchy ? hierarchy.activeOrgId() : null;
+      const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : '';
+      res = await userRequest('DELETE', `/${encodeURIComponent(u.email)}${qs}`);
+      if (hierarchy && structureUrl) await hierarchy.fetchStructure();
     } catch (err) {
       alert(`Kullanıcı silinemedi: ${err.message}`);
       return;
@@ -3876,6 +4090,7 @@
       userDlg.deleting = false;
     }
     settingsUi.focus = focusId(USERS_KEY, 'add');
+    syncActiveBoardLists();
     usersChanged(res.users);
     toast(`${fullName(u)} silindi.`);
   }
@@ -3932,7 +4147,8 @@
     }
     data.meta.lastBackupAt = nowIso();
     save();
-    const out = { ...data, tasks: data.tasks.map((t) => ({ ...t, aciklama: descriptions.get(t.id) || '' })) };
+    const curTasks = boardTasks();
+    const out = { ...data, tasks: curTasks.map((t) => ({ ...t, aciklama: descriptions.get(t.id) || '' })) };
     const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
     download(`gorevler-yedek-${todayIso()}.json`, blob);
     renderBackupInfo();
@@ -4023,8 +4239,8 @@
         if (!confirm(`Açıklamalar alınamadı (${err.message}). Excel açıklamasız oluşturulsun mu?`)) return;
       }
     }
-    const headers = ['No', 'Alan', 'Görev', 'Sahip', 'Durum', 'Öncelik', 'Ortam', 'Tamamlanma Tarihi', 'Tamamlandığı Zaman', 'Açıklama'];
-    const sorted = [...data.tasks].sort((a, b) => {
+    const headers = ['No', 'Board', 'Alan', 'Görev', 'Sahip', 'Durum', 'Öncelik', 'Ortam', 'Tamamlanma Tarihi', 'Tamamlandığı Zaman', 'Açıklama'];
+    const sorted = [...boardTasks()].sort((a, b) => {
       const ad = a.durum === DONE ? 1 : 0;
       const bd = b.durum === DONE ? 1 : 0;
       if (ad !== bd) return ad - bd;
@@ -4034,14 +4250,15 @@
       ui.sort = prevSort;
       return r;
     });
-    const aoa = [headers, ...sorted.map((t) => [t.no || '', t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, '', t.completedAt ? formatDateTime(t.completedAt) : '', htmlToText(descriptions.get(t.id) || '')])];
+    const bName = (t) => (hierarchy ? hierarchy.boardLabel(t.boardId || activeBoardId()) : '');
+    const aoa = [headers, ...sorted.map((t) => [t.no || '', bName(t), t.alan, t.gorev, t.sahip, t.durum, t.oncelik, t.ortam, '', t.completedAt ? formatDateTime(t.completedAt) : '', htmlToText(descriptions.get(t.id) || '')])];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     sorted.forEach((t, i) => {
       if (!t.tamamlanmaTarihi) return;
       const ref = XLSX.utils.encode_cell({ r: i + 1, c: headers.indexOf('Tamamlanma Tarihi') });
       ws[ref] = { t: 'n', v: excelSerial(t.tamamlanmaTarihi), z: 'dd.mm.yyyy' };
     });
-    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 60 }];
+    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 24 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 18 }, { wch: 20 }, { wch: 60 }];
     ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(sorted.length, 1), c: headers.length - 1 } }) };
 
     const maxLen = Math.max(...LIST_KEYS.map((k) => data.lists[k].length));
@@ -4060,6 +4277,7 @@
 
   const taskValue = (t) => {
     const v = { id: t.id, gorev: t.gorev, alan: t.alan, sahip: t.sahip, durum: t.durum, tamamlanmaTarihi: t.tamamlanmaTarihi, createdAt: t.createdAt, updatedAt: t.updatedAt };
+    if (structureUrl) v.boardId = t.boardId || activeBoardId();
     if (t.completedAt) v.completedAt = t.completedAt;
     // The default priority is stored as a missing field, so records written before priorities
     // existed keep their signature and older clients/rules keep accepting default tasks.
@@ -4075,6 +4293,7 @@
   };
   const taskSig = (t) => {
     const sig = [t.gorev, t.alan, t.sahip, t.durum, t.tamamlanmaTarihi, t.completedAt || ''];
+    if (structureUrl) sig.push(`b:${t.boardId || DEFAULT_BOARD_ID}`);
     if (t.oncelik !== DEFAULT_PRIORITY) sig.push(t.oncelik);
     if (t.ortam !== DEFAULT_ORTAM) sig.push(`env:${t.ortam}`);
     if (t.createdBy) sig.push(`by:${t.createdBy}`);
@@ -4092,6 +4311,7 @@
     const tarih = str(v.tamamlanmaTarihi);
     return {
       id: str(v.id),
+      boardId: str(v.boardId) || DEFAULT_BOARD_ID,
       gorev: str(v.gorev),
       alan: str(v.alan),
       sahip: str(v.sahip),
@@ -4193,9 +4413,11 @@
       }
       ops.push(op);
     }
-    for (const key of LIST_KEYS) {
-      const sig = listSig(data.lists[key]);
-      if (cloud.remote.lists[key] !== sig) ops.push({ kind: 'lists', id: key, sig, path: `lists/${key}`, value: sig });
+    if (!structureUrl) {
+      for (const key of LIST_KEYS) {
+        const sig = listSig(data.lists[key]);
+        if (cloud.remote.lists[key] !== sig) ops.push({ kind: 'lists', id: key, sig, path: `lists/${key}`, value: sig });
+      }
     }
     return ops;
   }
@@ -4248,11 +4470,12 @@
         else data.lists[key].push(v);
       }
     }
+    const targetBid = activeBoardId();
     for (const t of incoming.tasks) {
       // Numbers, attachment counters and descriptions belong to the shared database: keep the
-      // server's values for known tasks; new tasks get a fresh number.
+      // server's values for known tasks; new tasks get a fresh number on the active board.
       const existing = data.tasks.find((x) => x.id === t.id);
-      const copy = { ...t, aciklama: '' };
+      const copy = { ...t, boardId: existing ? existing.boardId : targetBid, aciklama: '' };
       if (existing) {
         Object.assign(copy, { no: existing.no, ekSayisi: existing.ekSayisi, yorumSayisi: existing.yorumSayisi, aciklamaVar: existing.aciklamaVar });
         Object.assign(existing, copy);
@@ -4304,7 +4527,11 @@
 
   async function runPull() {
     const prevCounts = new Map(data.tasks.map((t) => [t.id, [t.ekSayisi, t.yorumSayisi]]));
-    const server = await cloud.store.fetchAll();
+    const prevStruct = JSON.stringify(hierarchy ? hierarchy.structure : null);
+    const [server] = await Promise.all([
+      cloud.store.fetchAll(),
+      hierarchy && structureUrl ? hierarchy.fetchStructure() : Promise.resolve(null),
+    ]);
     const prevDir = JSON.stringify(directory);
     if (auth) {
       setDirectory(server.users);
@@ -4313,11 +4540,15 @@
     const firstLoad = !cloud.ready;
     const before = JSON.stringify([data.lists, data.tasks]);
     mergeServer(server);
+    syncActiveBoardLists();
     applyDirectory();
-    const changed = before !== JSON.stringify([data.lists, data.tasks]) || prevDir !== JSON.stringify(directory);
+    const changed = before !== JSON.stringify([data.lists, data.tasks])
+      || prevDir !== JSON.stringify(directory)
+      || prevStruct !== JSON.stringify(hierarchy ? hierarchy.structure : null);
     cloud.ready = true;
     persistCloudCache();
     if (auth) renderUser();
+    if (hierarchy) hierarchy.renderSwitcher();
     if (firstLoad) {
       render();
       offerMigration();
@@ -4393,7 +4624,9 @@
   // Returns true when every task has a number.
   async function tryClaimNumbers() {
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const pending = data.tasks.filter((t) => !t.no).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+      const pending = data.tasks
+        .filter((t) => !t.no && (myPerms(t.boardId).createTask || myPerms(t.boardId).editTask))
+        .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
       if (!pending.length) return true;
       const taken = await cloud.store.get('taskNumbers', 'shallow=true');
       let next = Math.max(0, ...Object.keys(taken || {}).map(Number).filter(Number.isFinite), ...data.tasks.map((t) => t.no || 0)) + 1;
@@ -4859,8 +5092,20 @@
     const no = /^[1-9][0-9]{0,6}$/.test(raw) ? Number(raw) : null;
     const task = no ? data.tasks.find((t) => t.no === no) : null;
     comm.focusId = commentId && /^[\w-]{1,64}$/.test(commentId) ? commentId : null;
-    if (task) openTaskDialog(task);
-    else toast(`#${raw} numaralı görev bulunamadı.`);
+    if (task) {
+      if (ui.view === 'settings') {
+        ui.view = 'list';
+        localStorage.setItem(VIEW_KEY, ui.view);
+      }
+      if (hierarchy && task.boardId && task.boardId !== activeBoardId()) {
+        hierarchy.selectBoard(task.boardId);
+      } else {
+        render();
+      }
+      openTaskDialog(task);
+    } else {
+      toast(`#${raw} numaralı görev bulunamadı veya erişim yetkiniz yok.`);
+    }
   }
 
   async function startCloud() {
@@ -5092,21 +5337,28 @@
     const { task = null, status = null } = target;
     const scope = task ? 'task' : 'column';
     menu.querySelectorAll('[data-scope]').forEach((n) => { n.hidden = n.dataset.scope !== scope; });
+    if (scope === 'column') {
+      if (!myPerms().createTask) return;
+    }
     if (task) {
+      const perms = myPerms(task.boardId);
       const done = task.durum === DONE;
+      $('#ctx-duplicate').hidden = !perms.createTask;
       const del = $('#ctx-delete');
-      del.disabled = done;
+      del.hidden = !perms.deleteTask;
+      del.disabled = !perms.deleteTask || done;
       del.title = done ? 'Tamamlanan görevler silinemez' : '';
     }
     // Zaman Gir needs Aktiviteler (signed-in mode) and follows the same rule as the task details button.
     const time = $('#ctx-time');
-    time.hidden = !task || !timesheet;
+    time.hidden = !task || !timesheet || !myPerms(task.boardId).timesheet;
     if (!time.hidden) {
       time.disabled = !timesheet.isSelectable(task);
       time.title = time.disabled ? '30 günden önce tamamlanan görevlere zaman girilemez' : '';
     }
     // Reminders are mailed by the Azure API to the signed-in team member.
     $('#ctx-reminder').hidden = !task || !remindersUrl || !currentUser;
+    if (!taskMenuItems().length) return;
     Object.assign(taskMenu, { taskId: task ? task.id : null, status, anchor, returnFocus: document.activeElement, anchorTop: anchor.getBoundingClientRect().top });
     anchor.classList.add('is-context');
     menu.hidden = false;
@@ -5407,12 +5659,21 @@
       btn.classList.toggle('active', active);
       if (active) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
     });
-    const [section, title] = PAGE_TITLES[key];
+    const [defaultSection, title] = PAGE_TITLES[key];
+    const section = (ui.view === 'list' || ui.view === 'board' || ui.view === 'report') && hierarchy && hierarchy.structure
+      ? hierarchy.breadcrumbText()
+      : defaultSection;
     $('#page-section').textContent = section;
     $('#page-title').textContent = title;
     document.title = `${title} · ${section} – SkyTrack`;
-    $('#btn-add').hidden = ui.view === 'timesheet' || ui.view === 'report' || ui.view === 'settings';
-    $('#ts-add').hidden = ui.view !== 'timesheet';
+    const perms = myPerms();
+    const onTaskView = ui.view === 'list' || ui.view === 'board';
+    const roBadge = $('#page-readonly-badge');
+    if (roBadge) roBadge.hidden = !(onTaskView && hasActiveBoard() && !perms.createTask && !perms.editTask);
+    $('#btn-add').hidden = !onTaskView || !hasActiveBoard() || !perms.createTask;
+    $('#ts-add').hidden = ui.view !== 'timesheet' || !data.tasks.some((t) => timesheet && timesheet.isSelectable(t));
+    const importBtn = $('#btn-import-json');
+    if (importBtn) importBtn.hidden = !hasActiveBoard() || !perms.createTask;
   }
 
   function bindEvents() {
@@ -5458,6 +5719,50 @@
     $('#btn-task-time').addEventListener('click', () => {
       if (timesheet && editingTask) timesheet.openEntry({ taskId: editingTask.id });
     });
+    if (window.TaskHierarchy) {
+      hierarchy = window.TaskHierarchy.create({
+        $, el, icon, iconButton, toast, uid, apiFetch, structureUrl,
+        isCloud: () => !!structureUrl,
+        tasks: () => data.tasks,
+        lists: () => data.lists,
+        saveLocal: () => { syncActiveBoardLists(); save(); },
+        onContextChanged: (opts = {}) => {
+          syncActiveBoardLists();
+          ui.filters = emptyFilters();
+          ui.due = null;
+          if (opts.openView && ui.view === 'settings') {
+            ui.view = 'list';
+            localStorage.setItem(VIEW_KEY, ui.view);
+          }
+          resetPinned();
+          render();
+        },
+        onStructureUpdated: () => {
+          syncActiveBoardLists();
+          if (cloud) {
+            persistCloudCache();
+            sync({ pull: true });
+          }
+          render();
+        },
+        openSettings: (key) => {
+          ui.view = 'settings';
+          localStorage.setItem(VIEW_KEY, ui.view);
+          settingsUi.key = key || null;
+          render();
+        },
+        openTasksWithFilter: (key, value) => showTasksWith(key, value),
+        buildAvatar,
+        toneFor,
+        fullNameOf: (username) => (username ? displayName(username) : '—'),
+      });
+      if (structureUrl) {
+        if (cachedStructure) hierarchy.setStructure(cachedStructure);
+      } else {
+        hierarchy.setStructure(data.hierarchy || window.TaskHierarchy.seedLocalStructure(data.lists));
+      }
+      syncActiveBoardLists();
+    }
     if (timesheetEnabled) {
       $('#nav-group-timesheet').hidden = false;
       timesheet = window.TaskTimesheet.create({
@@ -5465,14 +5770,22 @@
         store: () => (cloud ? cloud.store : null),
         tasks: () => data.tasks,
         lists: () => data.lists,
-        directory: () => directory,
+        directory: () => activeOrgMembers(),
         me: () => myUsername(),
         fullNameOf: (username) => (username ? displayName(username) : '—'),
-        openTask: (task) => openTaskDialog(task),
+        openTask: (task) => {
+          if (hierarchy && task.boardId && task.boardId !== activeBoardId()) hierarchy.selectBoard(task.boardId);
+          openTaskDialog(task);
+        },
         isVisible: () => ui.view === 'timesheet' && !document.body.classList.contains('auth-locked'),
         onEntriesChanged: (taskId) => {
           if ($('#task-dialog').open && editingTask && editingTask.id === taskId) loadTaskTime(editingTask);
         },
+        scopeBoardIds: (scope) => (hierarchy ? hierarchy.scopeBoardIds(scope) : new Set([DEFAULT_BOARD_ID])),
+        boardLabel: (bid) => (hierarchy ? hierarchy.boardLabel(bid) : ''),
+        scopeLabels: () => scopeLabelsForReports(),
+        canTimesheet: (bid) => myPerms(bid).timesheet,
+        activeBoardId: () => activeBoardId(),
       });
       timesheet.setTab(localStorage.getItem(TS_TAB_KEY));
     }
@@ -5482,6 +5795,9 @@
       lists: () => data.lists,
       fullNameOf: (name) => (name ? displayName(name) : '—'),
       isLoading: () => isInitialLoading(),
+      scopeBoardIds: (scope) => (hierarchy ? hierarchy.scopeBoardIds(scope) : new Set([DEFAULT_BOARD_ID])),
+      boardLabel: (bid) => (hierarchy ? hierarchy.boardLabel(bid) : ''),
+      scopeLabels: () => scopeLabelsForReports(),
     });
 
     const searchInput = $('#search');
