@@ -399,3 +399,57 @@ test('5. Notifications, reminders, and overdue digest enforce board permissions 
   assert.ok(sentMails[sentMails.length - 1].html.includes('AI &amp; Digital Solutions / Ana Board'));
   assert.ok(!sentMails[sentMails.length - 1].html.includes('Gizli görev'));
 });
+
+test('6. New task with description (pre-task /details write) works for creators and is blocked for read-only users', async () => {
+  const { req, login } = await setupLegacyApi();
+  const adminToken = await login('admin@logosoft.com.tr');
+  const aliToken = await login('ali@logosoft.com.tr');
+  const ayseToken = await login('ayse@logosoft.com.tr');
+
+  // Restrict Ayşe to view-only on Ana Board (cannot create tasks anywhere)
+  assert.equal((await req('PUT', `structure/boards/${DEFAULT_BOARD_ID}/permissions/ayse@logosoft.com.tr`, { perms: { view: true } }, adminToken)).status, 200);
+
+  // Admin writes /details/new-task-1 BEFORE /tasks/new-task-1 exists (exact browser saveTaskDialog flow)
+  assert.equal((await req('GET', 'db/details/new-task-1.json', undefined, adminToken)).status, 200);
+  assert.equal((await req('PUT', 'db/details/new-task-1.json', {
+    aciklama: '<p>Yeni görev açıklaması</p>',
+    updatedAt: '2026-12-29T17:00:00.000Z',
+    updatedBy: 'Murat',
+  }, adminToken)).status, 200);
+
+  // Caller can re-read their own pending detail before the task is pushed; others cannot
+  assert.equal((await req('GET', 'db/details/new-task-1.json', undefined, adminToken)).status, 200);
+  assert.equal((await req('GET', 'db/details/new-task-1.json', undefined, aliToken)).status, 403);
+  assert.equal((await req('PUT', 'db/details/new-task-1.json', {
+    aciklama: '<p>Başkası ezemez</p>',
+    updatedAt: '2026-12-29T17:01:00.000Z',
+    updatedBy: 'Ali',
+  }, aliToken)).status, 403);
+
+  // Then client claims number & pushes the new task atomically (exact tryClaimNumbers flow)
+  const patchRes = await req('PATCH', 'db/.json', {
+    'taskNumbers/2': 'new-task-1',
+    'tasks/new-task-1': {
+      id: 'new-task-1',
+      boardId: DEFAULT_BOARD_ID,
+      gorev: 'Açıklamalı yeni görev',
+      alan: 'Skymate',
+      sahip: 'Ali',
+      durum: 'Başlanmadı',
+      tamamlanmaTarihi: '',
+      createdAt: '2026-12-29T17:00:01.000Z',
+      updatedAt: '2026-12-29T17:00:01.000Z',
+      createdBy: 'Murat',
+      no: 2,
+      aciklamaVar: true,
+    },
+  }, adminToken);
+  assert.equal(patchRes.status, 200);
+
+  // Read-only user (Ayşe) CANNOT write a pre-task detail
+  assert.equal((await req('PUT', 'db/details/ayse-blocked.json', {
+    aciklama: '<p>Yetkisiz</p>',
+    updatedAt: '2026-12-29T17:02:00.000Z',
+    updatedBy: 'Ayse',
+  }, ayseToken)).status, 403);
+});

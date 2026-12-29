@@ -2541,6 +2541,7 @@
     const base = `files/${key}/${up.id}`;
     const parts = Math.max(1, Math.ceil(up.file.size / CHUNK_BYTES));
     try {
+      if (cloud && cloud.remote.tasks[up.taskId] === undefined) await sync();
       for (let i = 0; i < parts; i += 1) {
         const b64 = await blobToBase64(up.file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
         if (i === 0) await cloud.store.put(base, { yukleyen: myUsername(), p: { 0: b64 } });
@@ -4293,7 +4294,8 @@
   };
   const taskSig = (t) => {
     const sig = [t.gorev, t.alan, t.sahip, t.durum, t.tamamlanmaTarihi, t.completedAt || ''];
-    if (structureUrl) sig.push(`b:${t.boardId || DEFAULT_BOARD_ID}`);
+    // Default board is omitted from the signature so pre-hierarchy cached signatures keep matching.
+    if (structureUrl && t.boardId && t.boardId !== DEFAULT_BOARD_ID) sig.push(`b:${t.boardId}`);
     if (t.oncelik !== DEFAULT_PRIORITY) sig.push(t.oncelik);
     if (t.ortam !== DEFAULT_ORTAM) sig.push(`env:${t.ortam}`);
     if (t.createdBy) sig.push(`by:${t.createdBy}`);
