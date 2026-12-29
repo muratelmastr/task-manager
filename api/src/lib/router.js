@@ -7,7 +7,8 @@
 //   /assignment-notify       assignment mail
 //   /comment-notify          comment mail (@mentions + task owner)
 //   /reminders[/<id>]        the caller's task reminders (mailed by the taskReminders timer)
-//   /users[/<email>]         user management (managers only)
+//   /users[/<email>]         user management (org/system managers)
+//   /structure[/...]         organization / workspace / board hierarchy, permissions, parametric configs
 //   /health                  liveness check
 
 const { createDb } = require('./db');
@@ -17,6 +18,7 @@ const { handleCommentNotify } = require('./comments');
 const { handleLoginNotify } = require('./login-notify');
 const { handleReminders } = require('./reminders');
 const { handleUsers } = require('./users');
+const { handleStructure } = require('./structure');
 const { jsonDoc } = require('./store');
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization,content-type', 'Access-Control-Allow-Methods': 'GET,PUT,PATCH,DELETE,POST,OPTIONS' };
@@ -110,7 +112,19 @@ function createApi(deps) {
         if (req.method === 'POST' || req.method === 'PATCH') {
           try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
         }
-        const res = await handleUsers({ ...deps, db, auth }, { method: req.method, target, email, body });
+        const res = await handleUsers({ ...deps, db, auth }, { method: req.method, target, email, body, query });
+        return reply(res.status, res.body);
+      }
+
+      if (path === 'structure' || path.startsWith('structure/')) {
+        const email = auth.verifyAccess(bearer(req.headers));
+        if (!email) return reply(401, { error: 'Oturum doğrulanamadı.' });
+        const rest = path.slice('structure'.length).replace(/^\/+/, '');
+        let body = null;
+        if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') {
+          try { body = JSON.parse(req.body || '{}'); } catch (e) { return reply(400, { error: 'Geçersiz istek.' }); }
+        }
+        const res = await handleStructure({ ...deps, db }, { method: req.method, rest, email, body, query });
         return reply(res.status, res.body);
       }
 

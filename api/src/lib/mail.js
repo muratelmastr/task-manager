@@ -156,11 +156,12 @@ ${note}${inner}
 }
 const button = (link, label) => `<p style="margin:24px 0 0"><a href="${esc(link)}" style="display:inline-block;padding:10px 18px;background:#1d6ff2;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">${esc(label)}</a></p>`;
 
-function buildAssignmentMail({ task, owner, caller, link, redirected }) {
+function buildAssignmentMail({ task, owner, caller, link, redirected, boardLabel }) {
   const no = task.no ? `#${task.no}` : '';
   const title = String(task.gorev || '').trim();
   const subject = `Size bir görev atandı: ${no ? `${no} ` : ''}${title}`.slice(0, 250);
   const rows = [
+    ...(boardLabel ? [['Board', boardLabel]] : []),
     ['Görev', `${no ? `${no} ` : ''}${title}`],
     ['Alan', task.alan || '—'],
     ['Öncelik', task.oncelik || 'Belirtilmemiş'],
@@ -242,7 +243,7 @@ function buildOverdueMail({ user, tasks, appUrl, redirected }) {
     : '';
   const th = 'padding:8px 10px;text-align:left;font-size:12px;font-weight:600;color:#6b7280;background:#f5f6f8;border-bottom:1px solid #e5e7eb';
   const td = 'padding:9px 10px;border-bottom:1px solid #f0f1f3;vertical-align:top';
-  const rows = tasks.map((t) => `<tr><td style="${td}"><a href="${esc(linkOf(t))}" style="color:#1d6ff2;text-decoration:none;font-weight:600">${esc(title(t))}</a></td><td style="${td};white-space:nowrap">${esc(formatDate(t.tamamlanmaTarihi))}</td><td style="${td};white-space:nowrap;text-align:right;font-weight:700;color:${t.days > 0 ? '#b91c1c' : '#b45309'}">${esc(dayLabel(t))}</td></tr>`).join('');
+  const rows = tasks.map((t) => `<tr><td style="${td}"><a href="${esc(linkOf(t))}" style="color:#1d6ff2;text-decoration:none;font-weight:600">${esc(title(t))}</a>${t.boardLabel ? `<div style="font-size:12px;color:#6b7280;margin-top:2px">${esc(t.boardLabel)}</div>` : ''}</td><td style="${td};white-space:nowrap">${esc(formatDate(t.tamamlanmaTarihi))}</td><td style="${td};white-space:nowrap;text-align:right;font-weight:700;color:${t.days > 0 ? '#b91c1c' : '#b45309'}">${esc(dayLabel(t))}</td></tr>`).join('');
   const html = layout(`<p style="margin:0 0 8px;font-size:15px">Merhaba ${esc(name)},</p>
 <p style="margin:0 0 16px;font-size:15px">${esc(intro)} Görevi açmak için adına tıklayın.</p>
 <table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr><th style="${th}">Görev</th><th style="${th}">Tamamlanma Tarihi</th><th style="${th};text-align:right">Gecikme</th></tr></thead><tbody>${rows}</tbody></table>
@@ -253,7 +254,7 @@ ${button(appUrl, 'Uygulamayı aç')}`, note);
     '',
     intro,
     '',
-    ...tasks.map((t) => `- ${title(t)} | ${formatDate(t.tamamlanmaTarihi)} | ${dayLabel(t)}\n  ${linkOf(t)}`),
+    ...tasks.map((t) => `- ${title(t)}${t.boardLabel ? ` [${t.boardLabel}]` : ''} | ${formatDate(t.tamamlanmaTarihi)} | ${dayLabel(t)}\n  ${linkOf(t)}`),
     '',
     `Uygulama: ${appUrl}`,
   ].join('\n');
@@ -277,7 +278,7 @@ function commentHtml(text, mentionRe) {
 }
 
 // reason: 'mention' (tagged with @) or 'owner' (comment on a task the recipient owns).
-function buildCommentMail({ task, comment, caller, recipient, reason, link, redirected, mentionRe, edited }) {
+function buildCommentMail({ task, comment, caller, recipient, reason, link, redirected, mentionRe, edited, boardLabel }) {
   const no = task.no ? `#${task.no}` : '';
   const title = `${no ? `${no} ` : ''}${String(task.gorev || '').trim()}`;
   const who = fullName(caller);
@@ -292,6 +293,7 @@ function buildCommentMail({ task, comment, caller, recipient, reason, link, redi
     : '';
   const html = layout(`<p style="margin:0 0 8px;font-size:15px">Merhaba ${esc(recipient.ad || fullName(recipient))},</p>
 <p style="margin:0 0 16px;font-size:15px">${esc(intro)}</p>
+${boardLabel ? `<p style="margin:0 0 4px;font-size:12px;color:#6b7280">${esc(boardLabel)}</p>` : ''}
 <p style="margin:0 0 8px;font-size:14px"><a href="${esc(link)}" style="color:#1d6ff2;text-decoration:none;font-weight:600">${esc(title)}</a></p>
 <div style="margin:0;padding:12px 14px;background:#f5f6f8;border-left:3px solid #1d6ff2;border-radius:6px">
 <p style="margin:0 0 6px;font-size:12px;color:#6b7280"><strong style="color:#374151">${esc(who)}</strong>${whenText ? ` · ${esc(whenText)}` : ''}${edited ? ' · düzenlendi' : ''}</p>
@@ -305,6 +307,7 @@ ${button(link, 'Yorumu görüntüle')}`, note);
     '',
     intro,
     '',
+    ...(boardLabel ? [`Board: ${boardLabel}`] : []),
     `Görev: ${title}`,
     `${who}${whenText ? ` · ${whenText}` : ''}${edited ? ' · düzenlendi' : ''}:`,
     String(comment.metin || ''),
@@ -315,7 +318,7 @@ ${button(link, 'Yorumu görüntüle')}`, note);
 }
 
 // reminder: { zaman, not? }; user: who set it (the recipient); owner: the task's Sahip as a user, if any.
-function buildReminderMail({ reminder, task, user, owner, link, redirected }) {
+function buildReminderMail({ reminder, task, user, owner, link, redirected, boardLabel }) {
   const no = task.no ? `#${task.no}` : '';
   const title = `${no ? `${no} ` : ''}${String(task.gorev || '').trim() || '(İsimsiz görev)'}`;
   const subject = `Hatırlatma: ${title}`.slice(0, 250);
@@ -324,6 +327,7 @@ function buildReminderMail({ reminder, task, user, owner, link, redirected }) {
   const intro = `${when ? `${when} için ` : ''}kurduğunuz hatırlatma zamanı geldi.`;
   const note = String(reminder.not || '').trim();
   const rows = [
+    ...(boardLabel ? [['Board', boardLabel]] : []),
     ['Görev', title],
     ['Alan', task.alan || '—'],
     ['Sahip', owner ? fullName(owner) : (task.sahip || 'Atanmamış')],

@@ -77,6 +77,10 @@
     <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.2 6.5-6.2s6.5 2.6 6.5 6.2M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2c2.1.8 3.5 2.9 3.5 5.8"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M15 9h4a2 2 0 0 1 2 2v10M9 7h2M9 11h2M9 15h2M17 13h2M17 17h2"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/></symbol>
+    <symbol id="i-chevrons-up-down" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></symbol>
   </svg>
 
   <div id="login-screen" class="login-screen" hidden>
@@ -131,6 +135,17 @@
       </span>
       <button type="button" id="btn-sidebar-collapse" class="btn btn-ghost btn-icon sidebar-collapse" aria-expanded="true" aria-controls="sidebar" aria-label="Menüyü daralt" title="Menüyü daralt"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
       <button type="button" id="btn-sidebar-close" class="btn btn-ghost btn-icon sidebar-close" aria-label="Menüyü kapat" title="Menüyü kapat"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="context-switcher" class="ctx-switcher">
+      <button type="button" id="btn-ctx-switcher" class="ctx-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctx-popover" title="Çalışma alanı ve board değiştir">
+        <span class="ctx-trigger-icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
+        <span class="ctx-trigger-text">
+          <span id="ctx-org-ws" class="ctx-sub">Logosoft · AI &amp; Digital Solutions</span>
+          <span id="ctx-board" class="ctx-main">Ana Board</span>
+        </span>
+        <svg class="icon icon-sm ctx-chevron" aria-hidden="true"><use href="#i-chevrons-up-down"/></svg>
+      </button>
+      <div id="ctx-popover" class="ctx-popover" role="dialog" aria-label="Organizasyon, çalışma alanı ve board seçimi" hidden></div>
     </div>
     <nav class="sidebar-nav" aria-label="Sayfalar">
       <div class="nav-group" role="group" aria-labelledby="nav-group-tasks">
@@ -187,7 +202,10 @@
     <button type="button" id="btn-nav" class="btn btn-ghost btn-icon nav-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="Menüyü aç" title="Menü"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
     <div class="page-heading">
       <span id="page-section" class="page-section">Görevler</span>
-      <h1 id="page-title">Liste</h1>
+      <div class="page-title-row">
+        <h1 id="page-title">Liste</h1>
+        <span id="page-readonly-badge" class="badge badge-muted readonly-badge" hidden><svg class="icon icon-sm" aria-hidden="true"><use href="#i-eye"/></svg>Salt okunur</span>
+      </div>
     </div>
     <div class="page-actions">
       <button type="button" id="btn-add" class="btn btn-primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="btn-label">Yeni Görev</span></button>
@@ -251,6 +269,13 @@
     <section id="timesheet-view" class="ts-view" aria-label="Aktiviteler" hidden>
       <div class="ts-toolbar">
         <div class="ts-filters">
+          <label class="ts-filter" id="ts-scope-wrap"><span class="ts-filter-label">Kapsam</span>
+            <select id="ts-scope" class="select select-sm">
+              <option value="board">Aktif Board</option>
+              <option value="workspace">Aktif Workspace</option>
+              <option value="org">Tüm Erişilebilir Board'lar</option>
+            </select>
+          </label>
           <label class="ts-filter"><span class="ts-filter-label">Dönem</span>
             <select id="ts-period" class="select select-sm">
               <option value="thisMonth">Bu ay</option>
@@ -280,6 +305,13 @@
     <section id="report-view" class="ts-view rp-view" aria-label="Görev raporu" hidden>
       <div class="ts-toolbar">
         <div class="ts-filters">
+          <label class="ts-filter" id="rp-scope-wrap"><span class="ts-filter-label">Kapsam</span>
+            <select id="rp-scope" class="select select-sm">
+              <option value="board">Aktif Board</option>
+              <option value="workspace">Aktif Workspace</option>
+              <option value="org">Tüm Erişilebilir Board'lar</option>
+            </select>
+          </label>
           <label class="ts-filter"><span class="ts-filter-label">Dönem</span>
             <select id="rp-period" class="select select-sm">
               <option value="thisMonth">Bu ay</option>
@@ -534,7 +566,10 @@
           <label class="checkbox" for="um-assignable"><input type="checkbox" id="um-assignable" checked><span>Atama yapılabilir <span class="field-hint">– görevlerde sahip olarak seçilebilir</span></span></label>
         </div>
         <div class="field">
-          <label class="switch" for="um-admin"><input type="checkbox" id="um-admin"><span class="switch-track" aria-hidden="true"></span><span>Yönetici <span class="field-hint">– kullanıcı ekleyebilir, düzenleyebilir ve silebilir</span></span></label>
+          <label class="switch" for="um-admin"><input type="checkbox" id="um-admin"><span class="switch-track" aria-hidden="true"></span><span>Organizasyon yöneticisi <span class="field-hint">– bu organizasyondaki tüm çalışma alanlarını, board'ları ve kullanıcıları yönetebilir</span></span></label>
+        </div>
+        <div class="field" id="um-sysadmin-field" hidden>
+          <label class="switch" for="um-sysadmin"><input type="checkbox" id="um-sysadmin"><span class="switch-track" aria-hidden="true"></span><span>Sistem yöneticisi <span class="field-hint">– yeni organizasyon oluşturabilir ve tüm organizasyonları yönetebilir</span></span></label>
         </div>
         <fieldset class="field choice-group">
           <legend class="field-label">Şifre</legend>
@@ -615,6 +650,7 @@
   </dialog>
 
   <script src="cloud.js"></script>
+  <script src="hierarchy.js"></script>
   <script src="timesheet.js"></script>
   <script src="report.js"></script>
   <script src="app.js"></script>
