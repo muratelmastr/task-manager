@@ -5702,6 +5702,13 @@
     $('#task-form').addEventListener('submit', saveTaskDialog);
     const gorevInput = $('#task-form').elements.gorev;
     gorevInput.addEventListener('input', updateTaskFormState);
+    // In a new task dialog, Tab from the title jumps straight to the description editor (skipping close & toolbar buttons).
+    gorevInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (editingTask || !richTasks || taskTab !== 'general' || !editorEditable()) return;
+      e.preventDefault();
+      placeCaret();
+    });
     $('#task-form').elements.alan.addEventListener('change', (e) => { if (e.target.value) showAlanError(false); });
     gorevInput.addEventListener('blur', () => { if ($('#task-dialog').open && !gorevInput.value.trim()) showGorevError(true); });
     document.querySelectorAll('#task-dialog [data-close]').forEach((btn) => {
